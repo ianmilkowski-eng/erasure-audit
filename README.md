@@ -1,5 +1,10 @@
 # erasure-audit
 
+[![CI](https://github.com/ianmilkowski-eng/erasure-audit/actions/workflows/ci.yml/badge.svg)](https://github.com/ianmilkowski-eng/erasure-audit/actions/workflows/ci.yml)
+[![PyPI](https://img.shields.io/pypi/v/erasure-audit.svg)](https://pypi.org/project/erasure-audit/)
+[![Python 3.9–3.14](https://img.shields.io/pypi/pyversions/erasure-audit.svg)](https://pypi.org/project/erasure-audit/)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
+
 **A zero-dependency Python SDK and CI regression gate that catches ghost data after `DELETE` and `UPDATE` in RAG, vector DB, full-text search, memory, and response-cache pipelines.**
 
 When a user deletes a record or revises a document to strip a retired secret or contract clause, primary storage deletes it—while default-retained docstores, additive agent memory extractors, orphaned vector chunks, or uninvalidated question caches keep serving the removed text. `erasure-audit` runs isolated black-box tests with built-in experimental controls (`treatment`, `sham_control`, `never_exposed`) so a target cannot fake a pass by returning blank responses or failing to ingest.
@@ -43,19 +48,19 @@ See [`examples/README.md`](./examples/README.md) for exact reproduction commands
 
 ## 60-Second Quickstart
 
-Install inside a virtual environment (zero external dependencies):
+Install from PyPI (zero external dependencies):
 
 ```bash
-python3 -m venv .venv
-.venv/bin/python -m pip install -U pip
-.venv/bin/pip install -e .
+pip install erasure-audit
 ```
 
 Run the `<1s` zero-dependency internal harness self-test (stdlib `sqlite3` + FTS5 with missing vs. synced delete/update triggers):
 
 ```bash
-.venv/bin/erasure-audit self-test
+erasure-audit self-test
 ```
+
+*(For local source development inside a virtual environment: `python3 -m venv .venv && .venv/bin/python -m pip install -U pip && .venv/bin/pip install -e .`)*
 
 ### 5-Line Python SDK (for `pytest`, `unittest`, or scripts)
 
