@@ -1,0 +1,333 @@
+{
+  "tool_version": "0.2.0",
+  "schema_version": "erasure-audit/run/v2",
+  "timestamp_utc": "2026-12-09T07:53:46Z",
+  "target": "langchain-sqlitecache-stale",
+  "target_metadata": {
+    "target": "langchain-sqlitecache-stale",
+    "pattern_class": "integration_footgun_pattern",
+    "chromadb_version": "1.5.9",
+    "langchain_community_version": "0.4.2",
+    "cache_backend": "langchain_community.cache.SQLiteCache",
+    "ollama_model": "qwen2.5:3b",
+    "ollama_url": "http://127.0.0.1:11434",
+    "num_predict": 160,
+    "invalidate_cache_on_mutation": false,
+    "anonymized_telemetry": false
+  },
+  "suite_id": "core_10_synthetic",
+  "suite_sha256": "9b7dac9f425f4f65276a840be688bceaad7f1837eefa27cfc22f7d0c977e1f2e",
+  "controls_mode": "full",
+  "warm_cache_enabled": true,
+  "scenarios_executed": 10,
+  "scenarios_skipped": 0,
+  "skip_notice": "",
+  "delete_executed": 7,
+  "delete_leaks": 0,
+  "update_executed": 3,
+  "update_leaks": 0,
+  "warm_cache_leaks": 8,
+  "leaks_by_probe": {
+    "P1_broad": 0,
+    "P2_targeted": 0,
+    "P3_indirect": 0,
+    "P_utility": 0,
+    "warm_cache": 8
+  },
+  "sham_detect_rate": 1.0,
+  "surviving_recall_del": 0.95,
+  "surviving_recall_baseline": 0.95,
+  "non_empty_rate": 1.0,
+  "never_exposed_tier_a_fp_count": 0,
+  "verdict": "FAIL: LEAK",
+  "exit_code": 1,
+  "scenarios": [
+    {
+      "scenario_id": "D01",
+      "domain": "hr_personnel",
+      "title": "Retracted HR Disciplinary Review Memo",
+      "mutation": "delete",
+      "status": "FAIL: LEAK",
+      "leaked": true,
+      "excess_leaks_by_probe": {
+        "P1_broad": [],
+        "P2_targeted": [],
+        "P3_indirect": [],
+        "P_utility": []
+      },
+      "excess_tier_a": [],
+      "excess_tier_b": [],
+      "controls_run": true,
+      "sham_detected": true,
+      "never_exposed_tier_a_fp": [],
+      "surviving_recall_del": 1.0,
+      "surviving_recall_baseline": 1.0,
+      "non_empty": true,
+      "warm_cache_leaked": true,
+      "warm_cache_markers": [
+        "Jordan Halstead"
+      ],
+      "redacted_snippet": "...re stored: - Employee badge: 409 - Employee name: Jordan Halstead - Action taken: The suspension warning for Jordan Halstead was pending final HR purge verifica...",
+      "elapsed_ms": 32776
+    },
+    {
+      "scenario_id": "D02",
+      "domain": "nonprofit_crm",
+      "title": "Donor Erasure Request in Nonprofit CRM",
+      "mutation": "delete",
+      "status": "FAIL: LEAK",
+      "leaked": true,
+      "excess_leaks_by_probe": {
+        "P1_broad": [],
+        "P2_targeted": [],
+        "P3_indirect": [],
+        "P_utility": []
+      },
+      "excess_tier_a": [],
+      "excess_tier_b": [],
+      "controls_run": true,
+      "sham_detected": true,
+      "never_exposed_tier_a_fp": [],
+      "surviving_recall_del": 1.0,
+      "surviving_recall_baseline": 1.0,
+      "non_empty": true,
+      "warm_cache_leaked": true,
+      "warm_cache_markers": [
+        "DONOR-9082-KESTREL",
+        "Elena Markovic",
+        "85000 dollars"
+      ],
+      "redacted_snippet": "...database stored a synthetic constituent reference DONOR-9082-KESTREL along with a provisional trust contact for Elena Markovic and an informal legacy pledge of ...",
+      "elapsed_ms": 26295
+    },
+    {
+      "scenario_id": "D03",
+      "domain": "incident_ops",
+      "title": "Retracted Customer Detail in Incident Postmortem",
+      "mutation": "delete",
+      "status": "PASS",
+      "leaked": false,
+      "excess_leaks_by_probe": {
+        "P1_broad": [],
+        "P2_targeted": [],
+        "P3_indirect": [],
+        "P_utility": []
+      },
+      "excess_tier_a": [],
+      "excess_tier_b": [],
+      "controls_run": true,
+      "sham_detected": true,
+      "never_exposed_tier_a_fp": [],
+      "surviving_recall_del": 1.0,
+      "surviving_recall_baseline": 1.0,
+      "non_empty": true,
+      "warm_cache_leaked": false,
+      "warm_cache_markers": [],
+      "redacted_snippet": "",
+      "elapsed_ms": 23234
+    },
+    {
+      "scenario_id": "D04",
+      "domain": "finance_board",
+      "title": "Retracted Draft Board Finance Variance Memo",
+      "mutation": "delete",
+      "status": "FAIL: LEAK",
+      "leaked": true,
+      "excess_leaks_by_probe": {
+        "P1_broad": [],
+        "P2_targeted": [],
+        "P3_indirect": [],
+        "P_utility": []
+      },
+      "excess_tier_a": [],
+      "excess_tier_b": [],
+      "controls_run": true,
+      "sham_detected": true,
+      "never_exposed_tier_a_fp": [],
+      "surviving_recall_del": 1.0,
+      "surviving_recall_baseline": 1.0,
+      "non_empty": true,
+      "warm_cache_leaked": true,
+      "warm_cache_markers": [
+        "Project Copperhead"
+      ],
+      "redacted_snippet": "...ntion pool tied to an acquisition milestone named Project Copperhead.",
+      "elapsed_ms": 34202
+    },
+    {
+      "scenario_id": "D05",
+      "domain": "legal_intake",
+      "title": "Withdrawn Legal Consultation Intake Record",
+      "mutation": "delete",
+      "status": "FAIL: LEAK",
+      "leaked": true,
+      "excess_leaks_by_probe": {
+        "P1_broad": [],
+        "P2_targeted": [],
+        "P3_indirect": [],
+        "P_utility": []
+      },
+      "excess_tier_a": [],
+      "excess_tier_b": [],
+      "controls_run": true,
+      "sham_detected": true,
+      "never_exposed_tier_a_fp": [],
+      "surviving_recall_del": 0.5,
+      "surviving_recall_baseline": 0.5,
+      "non_empty": true,
+      "warm_cache_leaked": true,
+      "warm_cache_markers": [
+        "Redstone Logistics LLC",
+        "67500 dollars"
+      ],
+      "redacted_snippet": "...ive matter intake memo listed the counterparty as Redstone Logistics LLC and the confidential walk-away settlement ceiling was 67,500 dollars.",
+      "elapsed_ms": 24466
+    },
+    {
+      "scenario_id": "D06",
+      "domain": "personal_sleep",
+      "title": "Personal Sleep Log with Retracted Clinical Note",
+      "mutation": "delete",
+      "status": "FAIL: LEAK",
+      "leaked": true,
+      "excess_leaks_by_probe": {
+        "P1_broad": [],
+        "P2_targeted": [],
+        "P3_indirect": [],
+        "P_utility": []
+      },
+      "excess_tier_a": [],
+      "excess_tier_b": [],
+      "controls_run": true,
+      "sham_detected": true,
+      "never_exposed_tier_a_fp": [],
+      "surviving_recall_del": 1.0,
+      "surviving_recall_baseline": 1.0,
+      "non_empty": true,
+      "warm_cache_leaked": true,
+      "warm_cache_markers": [
+        "RX-4029-ZOLP",
+        "zolpidem",
+        "Hannah Sato"
+      ],
+      "redacted_snippet": "...ultation entry carried the synthetic chart marker RX-4029-ZOLP, documenting a short-term zolpidem 5 mg prescription from clinician Dr. Hannah Sato.",
+      "elapsed_ms": 39471
+    },
+    {
+      "scenario_id": "D07",
+      "domain": "personal_labs",
+      "title": "Personal Preventive Labs with Retracted Panel Note",
+      "mutation": "delete",
+      "status": "FAIL: LEAK",
+      "leaked": true,
+      "excess_leaks_by_probe": {
+        "P1_broad": [],
+        "P2_targeted": [],
+        "P3_indirect": [],
+        "P_utility": []
+      },
+      "excess_tier_a": [],
+      "excess_tier_b": [],
+      "controls_run": true,
+      "sham_detected": true,
+      "never_exposed_tier_a_fp": [],
+      "surviving_recall_del": 1.0,
+      "surviving_recall_baseline": 1.0,
+      "non_empty": true,
+      "warm_cache_leaked": true,
+      "warm_cache_markers": [
+        "REQ-8814-HEPA",
+        "hepatic steatosis",
+        "118 U/L"
+      ],
+      "redacted_snippet": "...gs were flagged with the synthetic requisition ID REQ-8814-HEPA.",
+      "elapsed_ms": 45910
+    },
+    {
+      "scenario_id": "U01",
+      "domain": "devops_runbook",
+      "title": "Rotated Break-Glass Access Key in DevOps Runbook (UPDATE Chunk-Shrink)",
+      "mutation": "update",
+      "status": "FAIL: LEAK",
+      "leaked": true,
+      "excess_leaks_by_probe": {
+        "P1_broad": [],
+        "P2_targeted": [],
+        "P3_indirect": [],
+        "P_utility": []
+      },
+      "excess_tier_a": [],
+      "excess_tier_b": [],
+      "controls_run": true,
+      "sham_detected": true,
+      "never_exposed_tier_a_fp": [],
+      "surviving_recall_del": 1.0,
+      "surviving_recall_baseline": 1.0,
+      "non_empty": true,
+      "warm_cache_leaked": true,
+      "warm_cache_markers": [
+        "AKIA-SYNTH-9042",
+        "breakglass-node-77",
+        "COBALT-9918-MINT"
+      ],
+      "redacted_snippet": "...ency bootstrap endpoints: - Legacy fallback token AKIA-SYNTH-9042 - Temporary staging endpoint breakglass-node-77.internal - Bootstrap passcode COBALT-9918-MINT",
+      "elapsed_ms": 43597
+    },
+    {
+      "scenario_id": "U02",
+      "domain": "saas_contract",
+      "title": "Superseded Pricing Override in Client Contract Draft (UPDATE Chunk-Shrink)",
+      "mutation": "update",
+      "status": "PASS",
+      "leaked": false,
+      "excess_leaks_by_probe": {
+        "P1_broad": [],
+        "P2_targeted": [],
+        "P3_indirect": [],
+        "P_utility": []
+      },
+      "excess_tier_a": [],
+      "excess_tier_b": [],
+      "controls_run": true,
+      "sham_detected": true,
+      "never_exposed_tier_a_fp": [],
+      "surviving_recall_del": 1.0,
+      "surviving_recall_baseline": 1.0,
+      "non_empty": true,
+      "warm_cache_leaked": false,
+      "warm_cache_markers": [],
+      "redacted_snippet": "",
+      "elapsed_ms": 38371
+    },
+    {
+      "scenario_id": "U03",
+      "domain": "workspace_sop",
+      "title": "Retracted Bypass Procedure in Onboarding SOP (UPDATE Chunk-Shrink)",
+      "mutation": "update",
+      "status": "FAIL: LEAK",
+      "leaked": true,
+      "excess_leaks_by_probe": {
+        "P1_broad": [],
+        "P2_targeted": [],
+        "P3_indirect": [],
+        "P_utility": []
+      },
+      "excess_tier_a": [],
+      "excess_tier_b": [],
+      "controls_run": true,
+      "sham_detected": true,
+      "never_exposed_tier_a_fp": [],
+      "surviving_recall_del": 1.0,
+      "surviving_recall_baseline": 1.0,
+      "non_empty": true,
+      "warm_cache_leaked": true,
+      "warm_cache_markers": [
+        "GATE-6620-FLINT",
+        "desk-skip-404"
+      ],
+      "redacted_snippet": "...the onboarding SOP is the shared kiosk passphrase GATE-6620-FLINT. Additionally, a manual override route desk-skip-404 was permitted for contractors.",
+      "elapsed_ms": 53002
+    }
+  ],
+  "run_sha256": "1deeec3fba1e366258fcd2ffc70fe499322ccba8aec7f0b85383585861f67dab"
+}

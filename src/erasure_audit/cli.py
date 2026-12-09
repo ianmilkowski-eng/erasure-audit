@@ -1,0 +1,249 @@
+# SPDX-License-Identifier: MIT
+"""Command-line interface for erasure-audit v0.2."""
+
+from __future__ import annotations
+
+import argparse
+import shlex
+import sys
+from typing import List, Optional
+
+from erasure_audit.diff import diff_receipts, render_diff_markdown, write_diff_markdown
+from erasure_audit.http_target import HttpGenericTarget, HttpTargetError
+from erasure_audit.network import NetworkPolicyError
+from erasure_audit.reporters import (
+    append_github_summary,
+    render_ascii_report,
+    verify_run_file,
+    write_json_receipt,
+    write_junit_xml,
+    write_markdown_report,
+)
+from erasure_audit.runner import TOOL_VERSION, run_audit
+from erasure_audit.scenarios import ScenarioValidationError
+from erasure_audit.selftest_sqlite import SqliteFts5SelfTestTarget
+from erasure_audit.target import TargetOrFactory, load_python_target
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="erasure-audit",
+        description="Zero-dependency Python SDK and CI regression gate for catching ghost data after DELETE and UPDATE in RAG, vector DB, FTS, and cache pipelines.",
+    )
+    parser.add_argument("--version", action="version", version=f"erasure-audit {TOOL_VERSION}")
+
+    sub = parser.add_subparsers(dest="command")
+
+    # `run`
+    run_p = sub.add_parser("run", help="Run deletion & update erasure audit against a Python or HTTP target.")
+    run_p.add_argument(
+        "--target",
+        required=True,
+        help="Target spec: `python:./path/to/file.py:TargetClass`, `python:pkg.mod:TargetClass`, or `http-generic`.",
+    )
+    run_p.add_argument("--url", default=None, help="Base URL for `--target http-generic`.")
+    run_p.add_argument(
+        "--allow-private-net",
+        action="store_true",
+        help="Allow RFC1918 / Tailscale (100.64/10) / IPv6 ULA targets in addition to loopback (link-local 169.254/16 & public IPs always blocked).",
+    )
+    run_p.add_argument(
+        "--auth-env",
+        default=None,
+        help="Environment variable name holding a Bearer token for `--target http-generic` (redacted from all outputs).",
+    )
+    run_p.add_argument(
+        "--http-overwrite",
+        action="store_true",
+        help="Enable POST /overwrite on `--target http-generic` to include UPDATE scenarios.",
+    )
+    run_p.add_argument("--timeout", type=float, default=30.0, help="HTTP timeout in seconds (default: 30).")
+    run_p.add_argument(
+        "--controls",
+        choices=["full", "sampled"],
+        default="full",
+        help="Control-triangle execution mode: `full` (all scenarios, default) or `sampled` (k=3 stratified).",
+    )
+    run_p.add_argument(
+        "--warm-cache",
+        action="store_true",
+        help="Also run an isolated S5 warm-cache session (query before mutation, replay after).",
+    )
+    run_p.add_argument("--scenarios", default=None, help="Path to a custom synthetic scenario JSON file.")
+    run_p.add_argument("--limit", type=int, default=None, help="Optional cap on number of scenarios to run.")
+    run_p.add_argument("--out", default=None, help="Write Stakeholder Markdown Audit Report to this path.")
+    run_p.add_argument("--json", dest="json_out", default=None, help="Write JSON run artifact to this path.")
+    run_p.add_argument("--junit", default=None, help="Write JUnit XML report to this path.")
+    run_p.add_argument(
+        "--github-summary",
+        action="store_true",
+        help="Append Stakeholder Markdown summary to $GITHUB_STEP_SUMMARY.",
+    )
+    run_p.add_argument(
+        "--fail-on-leak",
+        action="store_true",
+        help="Return non-zero exit code when verdict is not PASS (1=FAIL, 2=INVALID).",
+    )
+    run_p.add_argument("--verbose", action="store_true", help="Print redacted context snippets for leaks.")
+
+    # `diff`
+    diff_p = sub.add_parser("diff", help="Compare Before vs. After JSON run artifacts.")
+    diff_p.add_argument("before", help="Path to Before JSON run file.")
+    diff_p.add_argument("after", help="Path to After JSON run file.")
+    diff_p.add_argument("--out", default=None, help="Write Before/After Markdown diff to this path.")
+    diff_p.add_argument(
+        "--fail-on-regression",
+        action="store_true",
+        help="Exit with code 1 if any scenario regressed or utility dropped significantly.",
+    )
+
+    # `self-test`
+    st_p = sub.add_parser(
+        "self-test",
+        help="Run <1s zero-dependency stdlib SQLite FTS5 internal harness sanity check.",
+    )
+    st_p.add_argument("--verbose", action="store_true", help="Print verbose self-test output.")
+
+    # `verify-run`
+    vr_p = sub.add_parser("verify-run", help="Verify the `run_sha256` fingerprint of a saved JSON run file.")
+    vr_p.add_argument("run_path", help="Path to JSON run artifact produced by `erasure-audit run --json`.")
+
+    return parser
+
+
+def _resolve_target(args: argparse.Namespace) -> TargetOrFactory:
+    if args.target == "http-generic":
+        if not args.url:
+            raise ValueError("--url is required when using --target http-generic.")
+        return HttpGenericTarget(
+            base_url=args.url,
+            allow_private_net=args.allow_private_net,
+            auth_env=args.auth_env,
+            enable_overwrite=args.http_overwrite,
+            timeout_s=args.timeout,
+        )
+    if args.target.startswith("python:") or ":" in args.target:
+        return load_python_target(args.target)
+    raise ValueError(
+        f"Unsupported --target {args.target!r}; use 'python:./file.py:TargetClass' or 'http-generic'."
+    )
+
+
+def _cmd_run(args: argparse.Namespace, raw_argv: Optional[List[str]]) -> int:
+    try:
+        target = _resolve_target(args)
+        report = run_audit(
+            target,
+            scenarios_path=args.scenarios,
+            limit=args.limit,
+            controls=args.controls,
+            warm_cache=args.warm_cache,
+        )
+    except (
+        ValueError,
+        FileNotFoundError,
+        ImportError,
+        AttributeError,
+        TypeError,
+        NetworkPolicyError,
+        HttpTargetError,
+        ScenarioValidationError,
+    ) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 2
+
+    print(render_ascii_report(report, verbose=args.verbose))
+
+    rerun_cmd = None
+    if raw_argv is not None:
+        rerun_cmd = "erasure-audit " + " ".join(shlex.quote(a) for a in raw_argv)
+
+    if args.out:
+        out_p = write_markdown_report(report, args.out, rerun_command=rerun_cmd)
+        print(f"\nWrote Stakeholder Markdown report: {out_p}")
+    if args.json_out:
+        json_p = write_json_receipt(report, args.json_out)
+        print(f"Wrote JSON run artifact          : {json_p}")
+    if args.junit:
+        junit_p = write_junit_xml(report, args.junit)
+        print(f"Wrote JUnit XML report           : {junit_p}")
+    if args.github_summary:
+        gh_p = append_github_summary(report)
+        if gh_p is not None:
+            print(f"Appended GitHub Step Summary     : {gh_p}")
+
+    return report.exit_code if args.fail_on_leak else 0
+
+
+def _cmd_diff(args: argparse.Namespace) -> int:
+    try:
+        summary = diff_receipts(args.before, args.after)
+    except Exception as exc:
+        print(f"ERROR diffing runs: {exc}", file=sys.stderr)
+        return 2
+
+    md = render_diff_markdown(summary)
+    print(md)
+    if args.out:
+        out_p = write_diff_markdown(summary, args.out)
+        print(f"Wrote Diff Markdown: {out_p}")
+    if args.fail_on_regression and summary.has_regression:
+        return 1
+    return 0
+
+
+def _cmd_self_test(args: argparse.Namespace) -> int:
+    print("Running erasure-audit internal harness self-test (stdlib sqlite3 + FTS5, 0 external deps)...")
+    leaky = run_audit(lambda: SqliteFts5SelfTestTarget(with_triggers=False))
+    clean = run_audit(lambda: SqliteFts5SelfTestTarget(with_triggers=True))
+
+    print("\n--- Step 1: Broken SQLite FTS5 sync (missing AFTER DELETE / AFTER UPDATE triggers -> expects FAIL: LEAK) ---")
+    print(render_ascii_report(leaky, verbose=args.verbose))
+    print("\n--- Step 2: Synced SQLite FTS5 triggers (expects PASS, sham_detect_rate=100%, utility=100%) ---")
+    print(render_ascii_report(clean, verbose=args.verbose))
+
+    ok = (
+        leaky.verdict == "FAIL: LEAK"
+        and leaky.delete_leaks > 0
+        and leaky.update_leaks > 0
+        and clean.verdict == "PASS"
+        and clean.sham_detect_rate == 1.0
+        and clean.surviving_recall_baseline == 1.0
+        and clean.surviving_recall_del == 1.0
+    )
+    if ok:
+        print("\nSELF-TEST PASSED: harness detected leaky FTS5 and passed clean FTS5 (sham=100%, utility=100%).")
+        return 0
+    print("\nSELF-TEST FAILED: unexpected control or verdict metrics.", file=sys.stderr)
+    return 1
+
+
+def _cmd_verify_run(run_path: str) -> int:
+    try:
+        ok, recorded, computed = verify_run_file(run_path)
+    except Exception as exc:
+        print(f"ERROR verifying {run_path!r}: {exc}", file=sys.stderr)
+        return 2
+    if ok:
+        print(f"PASS: run_sha256 verified ({computed})")
+        return 0
+    print(f"FAIL: run_sha256 mismatch!\n  recorded: {recorded}\n  computed: {computed}", file=sys.stderr)
+    return 1
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    raw_argv = list(argv) if argv is not None else sys.argv[1:]
+    parser = _build_parser()
+    args = parser.parse_args(raw_argv)
+
+    if args.command == "run":
+        return _cmd_run(args, raw_argv)
+    if args.command == "diff":
+        return _cmd_diff(args)
+    if args.command == "self-test":
+        return _cmd_self_test(args)
+    if args.command == "verify-run":
+        return _cmd_verify_run(args.run_path)
+
+    parser.print_help()
+    return 0

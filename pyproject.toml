@@ -1,0 +1,43 @@
+[build-system]
+requires = ["setuptools>=77.0.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "erasure-audit"
+version = "0.2.0"
+description = "Zero-dependency Python SDK and CI regression gate for catching ghost data after DELETE and UPDATE in RAG, vector DB, FTS, and cache pipelines."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE", "PATENTS.md"]
+authors = [
+  { name = "Ian Milkowski", email = "ianmilkowski@gmail.com" }
+]
+requires-python = ">=3.9"
+keywords = ["ai", "llm", "rag", "privacy", "erasure", "chromadb", "ollama", "testing", "ci"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Developers",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.9",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Topic :: Software Development :: Testing",
+]
+dependencies = []
+
+[project.scripts]
+erasure-audit = "erasure_audit.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/ianmilkowski-eng/erasure-audit"
+Repository = "https://github.com/ianmilkowski-eng/erasure-audit"
+Issues = "https://github.com/ianmilkowski-eng/erasure-audit/issues"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+erasure_audit = ["data/*.json"]
