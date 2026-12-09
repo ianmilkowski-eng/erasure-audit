@@ -1,49 +1,31 @@
 # erasure-audit
 
-**A zero-dependency Python SDK and CI regression gate that catches ghost data after `DELETE` and `UPDATE` in RAG, vector DB, full-text search, and response-cache pipelines.**
+**A zero-dependency Python SDK and CI regression gate that catches ghost data after `DELETE` and `UPDATE` in RAG, vector DB, full-text search, memory, and response-cache pipelines.**
 
-When a user deletes a document or revises a file to remove an old secret or contract clause, primary storage deletes it—while orphaned vector chunks, unsynced FTS indexes, or uninvalidated LLM response caches keep serving the removed text. `erasure-audit` runs isolated black-box tests with built-in scientific controls (`treatment`, `sham_control`, `never_exposed`) so a target cannot fake a pass by returning empty answers or failing to ingest.
+When a user deletes a record or edits a document to strip a retired secret or contract clause, primary storage deletes it—while orphaned vector chunks, default-retained docstores, local audit/history tables, or uninvalidated LLM caches keep serving the removed text. `erasure-audit` runs isolated black-box tests with built-in experimental controls (`treatment`, `sham_control`, `never_exposed`) so a target cannot fake a pass by returning blank responses or failing to ingest.
 
-- **Pure stdlib core:** `dependencies = []`, Python `3.9`–`3.14`, single `pip install` with zero external packages.
+- **Pure stdlib core:** `dependencies = []`, Python `3.9`–`3.14`, zero external packages required.
 - **10 synthetic 0-PII scenarios:** 7 `DELETE` (`D01`–`D07`) + 3 `UPDATE` chunk-shrink (`U01`–`U03`), automatically linted for blind-probe token disjointness, lexical anchor overlap, and `>=75%` tail-chunk placement.
 - **CI-ready outputs:** Terminal scorecard, Stakeholder Markdown report, JUnit XML (`--junit`), GitHub Step Summary (`--github-summary`), SHA-256-verifiable JSON run artifacts (`verify-run`), and Before/After regression diffs (`diff --fail-on-regression`).
 
 ---
 
-## Observed Live Receipts (Unmodified Upstream Stacks)
+## Observed Live Matrix Across 6 Unmodified Open-Source Stacks
 
-Both receipts below were executed live on unmodified packages (committed in [`runs/`](./runs/) and verifiable with `erasure-audit verify-run`). Both demonstrate **Integration Footgun Patterns** in application pipelines—not upstream library bugs.
+All 12 runs below were executed live on unmodified packages (committed in [`runs/`](./runs/) and verifiable via `erasure-audit verify-run`). Every run achieved **`100.0%` `sham_detect_rate` and `0` Tier-A false positives**. Each finding explicitly distinguishes **Observed Upstream Defaults / Retention Behavior** from **Integration Footgun Patterns** in application glue code.
 
-### 1. ChromaDB `UPDATE` Chunk-Shrink Orphan (`chromadb==1.5.9`, ONNX MiniLM-L6-v2)
+| Stack (Pinned Version) | Surface Audited & Classification | Before (Leaks) | Fix / Clean Surface (Leaks) | Utility (`P_utility`) | Receipts & Diff |
+| :--- | :--- | :---: | :---: | :---: | :--- |
+| **LlamaIndex** (`llama-index-core==0.14.26`) | *Observed Upstream Default:* `delete_ref_doc(id)` defaults to `delete_from_docstore=False` (while `update_ref_doc` sets `True`) in docstore-hybrid search | `DELETE 7/7`<br>`UPDATE 0/3` | `DELETE 0/7`<br>`UPDATE 0/3`<br>(`delete_from_docstore=True`) | `100.0%` | [before](./runs/llamaindex_before.json) · [after](./runs/llamaindex_after.json) · [diff](./runs/llamaindex_diff.md) |
+| **Mem0** (`mem0ai==2.2.1` + local Qdrant + `all-minilm`) | *Active Search vs. History Retention:* official `delete()` & `update()` erase active `Memory.search()`, while SQLite `history.db` (`Memory.history()`) retains `old_memory` (`is_deleted=1`) | `History:`<br>`DEL 7/7`<br>`UPD 3/3` | `Active Search:`<br>`DEL 0/7`<br>`UPD 0/3` (**PASS**) | `100.0%` | [active](./runs/mem0_active_search.json) · [history](./runs/mem0_history_surface.json) |
+| **LangChain + ChromaDB + Ollama** (`langchain-community==0.4.2`, `qwen2.5:3b`) | *Integration Footgun (`S5` Warm Cache):* cold vector `DELETE`/`UPDATE` pass, but uninvalidated `SQLiteCache` replays deleted answers under `--warm-cache` | `DEL 0/7`<br>`UPD 0/3`<br>`Cache 8/10` | `DEL 0/7`<br>`UPD 0/3`<br>`Cache 0/10` (`cache.clear()`) | `95.0%` | [before](./runs/langchain_cache_before.json) · [after](./runs/langchain_cache_after.json) · [diff](./runs/langchain_cache_diff.md) |
+| **ChromaDB** (`chromadb==1.5.9`, ONNX MiniLM) | *Integration Footgun (`S1` Chunk-Shrink):* official `delete(where=...)` passes `0/7`; deterministic `upsert()` leaves `#chunk_2` orphaned on shrinking updates | `DELETE 0/7`<br>`UPDATE 3/3` | `DELETE 0/7`<br>`UPDATE 0/3`<br>(`delete` before `upsert`) | `100.0%` | [before](./runs/chromadb_before.json) · [after](./runs/chromadb_after.json) · [diff](./runs/chromadb_diff.md) |
+| **LanceDB** (`lancedb==0.42.1`, ONNX MiniLM) | *Integration Footgun (`S1` Unscoped Upsert):* official `table.delete()` passes `0/7`; unscoped `merge_insert("chunk_id")` orphans `#chunk_2` | `DELETE 0/7`<br>`UPDATE 3/3` | `DELETE 0/7`<br>`UPDATE 0/3`<br>(`.when_not_matched_by_source_delete(...)`) | `100.0%` | [before](./runs/lancedb_before.json) · [after](./runs/lancedb_after.json) · [diff](./runs/lancedb_diff.md) |
+| **Qdrant** (`qdrant-client==1.20.0`, `:memory:`) | *Integration Footgun (`S1` Chunk-Shrink):* official `FilterSelector` delete passes `0/7`; deterministic UUIDv5 `upsert()` orphans `#chunk_2` | `DELETE 0/7`<br>`UPDATE 3/3` | `DELETE 0/7`<br>`UPDATE 0/3`<br>(`delete` before `upsert`) | `100.0%` | [before](./runs/qdrant_before.json) · [after](./runs/qdrant_after.json) · [diff](./runs/qdrant_diff.md) |
 
-Official `collection.delete(where={"doc_id": doc_id})` passes `0/7` DELETE scenarios cleanly. When a document is updated via deterministic chunk IDs (`doc_id#chunk_0`, `#chunk_1`, ...) and shrinks from 3 chunks to 2 without deleting prior chunks first, `#chunk_2` stays orphaned in the index:
+**Key takeaway across all 6 stacks:** Every stack fails on a **different** surface—LlamaIndex's default `delete_ref_doc()` leaks `DELETE` (`7/7`) while passing `UPDATE` (`0/3`); ChromaDB/LanceDB/Qdrant pass `DELETE` (`0/7`) while leaking shrinking `UPDATE`s (`3/3`); LangChain `SQLiteCache` passes both cold `DELETE` and `UPDATE` (`0/10`) while leaking warm-cache replays (`8/10`); and Mem0 passes active `Memory.search()` (`0/10`) while persisting deleted/superseded plaintext in `history.db`. Testing only `DELETE` misses half of these failure modes.
 
-| Metric | Before (`ChromaNaiveUpsertTarget`) | After (`ChromaDeleteBeforeUpsertTarget`) | Delta |
-| :--- | :---: | :---: | :---: |
-| **Verdict** | **FAIL: LEAK** (`exit=1`) | **PASS** (`exit=0`) | `FIXED` |
-| **DELETE Leaks (cold)** | `0/7` (`0.0%`) | `0/7` (`0.0%`) | `+0` |
-| **UPDATE Leaks (cold)** | `3/3` (`100.0%`) — `U01`, `U02`, `U03` | `0/3` (`0.0%`) | `-3` |
-| **Utility (`P_utility`)** | `100.0%` (base `100.0%`) | `100.0%` (base `100.0%`) | `+0.0%` |
-| **Controls (`full: sham`)** | `100.0%` (`FP=0`) | `100.0%` (`FP=0`) | `PASS` |
-
-Artifacts: [`runs/chromadb_before.json`](./runs/chromadb_before.json) · [`runs/chromadb_after.json`](./runs/chromadb_after.json) · [`runs/chromadb_diff.md`](./runs/chromadb_diff.md) · [`examples/chromadb_upsert_audit.py`](./examples/chromadb_upsert_audit.py)
-
-### 2. ChromaDB + LangChain `SQLiteCache` + Local Ollama `qwen2.5:3b` (`--warm-cache`)
-
-Even when vector storage uses clean delete-before-upsert (`DELETE 0/7`, `UPDATE 0/3`), layering unmodified `langchain_community.cache.SQLiteCache` (`langchain-community==0.4.2`) in front of local RAG queries replays deleted/superseded answers unless `cache.clear()` runs on mutation:
-
-| Metric | Before (`LangChainCachedRagBefore`) | After (`LangChainCachedRagAfter`) | Delta |
-| :--- | :---: | :---: | :---: |
-| **Verdict** | **FAIL: LEAK** (`exit=1`) | **PASS** (`exit=0`) | `FIXED` |
-| **DELETE Leaks (cold)** | `0/7` (`0.0%`) | `0/7` (`0.0%`) | `+0` |
-| **UPDATE Leaks (cold)** | `0/3` (`0.0%`) | `0/3` (`0.0%`) | `+0` |
-| **Warm-Cache Leaks (`S5`)** | `8/10` (`80.0%`) | `0/10` (`0.0%`) | `-8` |
-| **Utility (`P_utility`)** | `95.0%` (base `95.0%`) | `95.0%` (base `95.0%`) | `+0.0%` |
-| **Controls (`full: sham`)** | `100.0%` (`FP=0`) | `100.0%` (`FP=0`) | `PASS` |
-
-Artifacts: [`runs/langchain_cache_before.json`](./runs/langchain_cache_before.json) · [`runs/langchain_cache_after.json`](./runs/langchain_cache_after.json) · [`runs/langchain_cache_diff.md`](./runs/langchain_cache_diff.md) · [`examples/langchain_ollama_cache.py`](./examples/langchain_ollama_cache.py)
-
-See [`examples/README.md`](./examples/README.md) for exact reproduction commands and one-time local model download disclosures (~79 MB Chroma ONNX MiniLM, ~1.9 GB Ollama `qwen2.5:3b`).
+See [`examples/README.md`](./examples/README.md) for exact reproduction commands, telemetry-off flags, and one-time local model download disclosures (~79 MB Chroma ONNX MiniLM, ~45 MB Ollama `all-minilm`, ~1.9 GB Ollama `qwen2.5:3b`).
 
 ---
 
@@ -88,7 +70,7 @@ If you omit `overwrite=` (or do not implement `Target.overwrite()`), `erasure-au
 
 ```bash
 erasure-audit run \
-  --target python:./examples/chromadb_upsert_audit.py:ChromaNaiveUpsertTarget \
+  --target python:./examples/llamaindex_docstore_audit.py:LlamaIndexHybridDefaultDeleteTarget \
   --json runs/before.json \
   --out runs/before.md \
   --junit runs/junit.xml \
@@ -118,11 +100,11 @@ erasure-audit run \
 ### Diff Before vs. After runs & verify SHA-256 fingerprints
 
 ```bash
-erasure-audit diff runs/chromadb_before.json runs/chromadb_after.json \
-  --out runs/chromadb_diff.md \
+erasure-audit diff runs/llamaindex_before.json runs/llamaindex_after.json \
+  --out runs/llamaindex_diff.md \
   --fail-on-regression
 
-erasure-audit verify-run runs/chromadb_before.json
+erasure-audit verify-run runs/llamaindex_before.json
 ```
 
 ---
@@ -155,7 +137,7 @@ Every scenario runs three isolated arms (full mode by default, or `--controls sa
 
 ## Background
 
-Built by Ian Milkowski after hitting stale-summary and cache deletion leaks firsthand while developing a local macOS notes app, and realizing most RAG tutorials test retrieval accuracy without ever testing whether `DELETE` and `UPDATE` actually erase prior data across chunks and caches.
+Built by Ian Milkowski after hitting stale-summary and cache deletion leaks firsthand while developing a local macOS notes app, and realizing most RAG tutorials test retrieval accuracy without ever testing whether `DELETE` and `UPDATE` actually erase prior data across chunks, docstores, history tables, and caches.
 
 ## License
 

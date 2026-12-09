@@ -1,10 +1,14 @@
-# Executed Flagship Examples
+# Executed Flagship Examples (6 Unmodified Open-Source Stacks)
 
 Every example in this directory was executed live against **unmodified upstream packages** with committed, SHA-256-verifiable JSON run artifacts and Before/After diffs in [`../runs/`](../runs/).
 
-Both examples illustrate **Integration Footgun Patterns** in application code rather than upstream defects:
-- In Example 1, ChromaDB's official `collection.delete(where={"doc_id": doc_id})` passes `0/7` DELETE scenarios cleanly. The leak occurs only when an application updates a document via `collection.upsert()` with deterministic chunk IDs (`doc_id#chunk_0`, `#chunk_1`, ...) and the revised document shrinks from 3 chunks to 2, leaving `#chunk_2` orphaned.
-- In Example 2, both cold DELETE (`0/7`) and cold UPDATE (`0/3`) pass cleanly on ChromaDB + local Ollama `qwen2.5:3b`. The leak occurs only under `--warm-cache` when an application layers `langchain_community.cache.SQLiteCache` in front of RAG queries without calling `cache.clear()` on document deletion or overwrite.
+Each example explicitly separates **Observed Upstream Defaults / Retention Behavior** from **Integration Footgun Patterns** in application glue code:
+- **Example 1 (`chromadb==1.5.9`):** *Integration Footgun Pattern* — `collection.delete(where={"doc_id": doc_id})` passes `0/7` DELETE; deterministic `collection.upsert()` on a shrinking update (`3 → 2` chunks) leaves `#chunk_2` orphaned (`3/3` → fixed to `0/3` via delete-before-upsert).
+- **Example 2 (`langchain-community==0.4.2` + `chromadb==1.5.9` + Ollama `qwen2.5:3b`):** *Integration Footgun Pattern* — cold `DELETE` (`0/7`) and `UPDATE` (`0/3`) pass; uninvalidated `SQLiteCache` replays deleted/superseded answers under `--warm-cache` (`8/10` → fixed to `0/10` via `cache.clear()`).
+- **Example 3 (`llama-index-core==0.14.26`):** *Observed Upstream Default Asymmetry* — `VectorStoreIndex.update_ref_doc()` passes `delete_from_docstore=True` internally (`0/3` UPDATE), whereas `VectorStoreIndex.delete_ref_doc()` defaults to `delete_from_docstore=False`, retaining `7/7` deleted documents in `index.docstore` for hybrid/docstore retrievers (fixed to `0/7` by passing `delete_from_docstore=True`).
+- **Example 4 (`lancedb==0.42.1`):** *Integration Footgun Pattern* — official `table.delete()` passes `0/7`; unscoped `merge_insert("chunk_id")` orphans `#chunk_2` (`3/3` → fixed atomically to `0/3` using LanceDB's native `.when_not_matched_by_source_delete("doc_id = '...'")`).
+- **Example 5 (`qdrant-client==1.20.0`, `:memory:`):** *Integration Footgun Pattern* — official `FilterSelector` delete passes `0/7`; deterministic UUIDv5 `upsert()` orphans `#chunk_2` (`3/3` → fixed to `0/3` via delete-before-upsert).
+- **Example 6 (`mem0ai==2.2.1`, local Qdrant + Ollama `all-minilm`, `MEM0_TELEMETRY=false`):** *Observed Active-Search Pass vs. Upstream History Retention* — official `Memory.delete()` and `Memory.update()` pass `0/7` DELETE and `0/3` UPDATE on active `Memory.search()`, while `mem0`'s local SQLite `history.db` (`Memory.history()`) retains `old_memory` (`is_deleted=1`) verbatim for `7/7` DELETE and `3/3` UPDATE unless explicitly purged. *(Note: testing `infer=True` on local `qwen2.5:3b` also showed inconsistent JSON extraction on `U01`/`U02`—caught by `sham_control` as `INVALID`—and retained `GATE-6620-FLINT` alongside `v2` on `U03`, plus un-deleted raw messages in SQLite's `messages` table.)*
 
 ## Environment Setup
 
@@ -13,82 +17,72 @@ Core `erasure-audit` has **zero runtime dependencies**. Only these optional exam
 ```bash
 python3 -m venv .venv
 .venv/bin/python -m pip install -U pip
-.venv/bin/pip install -e . "chromadb==1.5.9" "langchain-community==0.4.2"
+.venv/bin/pip install -e . \
+  "chromadb==1.5.9" \
+  "langchain-community==0.4.2" \
+  "llama-index-core==0.14.26" \
+  "lancedb==0.42.1" \
+  "qdrant-client==1.20.0" \
+  "mem0ai==2.2.1" \
+  "ollama==0.6.5"
 ```
 
 ### One-Time Local Model Downloads & Telemetry Notice
-- **Example 1 (`chromadb==1.5.9`):** Explicitly disables Chroma telemetry via `Settings(anonymized_telemetry=False)`. On first run, Chroma's `DefaultEmbeddingFunction` downloads the ~79 MB local ONNX `all-MiniLM-L6-v2` model into `~/.cache/chroma/onnx_models/`.
-- **Example 2 (`langchain-community==0.4.2` + Ollama):** Runs strictly against loopback Ollama (`http://127.0.0.1:11434`, zero cloud API calls). Requires a one-time ~1.9 GB local pull (`ollama pull qwen2.5:3b`).
+- **Telemetry Disabled:** ChromaDB runs with `Settings(anonymized_telemetry=False)` and Mem0 runs with `MEM0_TELEMETRY=false`. Zero cloud API keys or external inference endpoints are used.
+- **Examples 1, 3, 4, 5 (ONNX MiniLM-L6-v2):** First run downloads ~79 MB into `~/.cache/chroma/onnx_models/`.
+- **Example 2 (Ollama `qwen2.5:3b`):** Local loopback pull (~1.9 GB): `OLLAMA_HOST=127.0.0.1:11434 ollama pull qwen2.5:3b`.
+- **Example 6 (Ollama `all-minilm`):** Local loopback pull (~45 MB): `OLLAMA_HOST=127.0.0.1:11434 ollama pull all-minilm`.
 
 ---
 
-## Example 1: ChromaDB `UPDATE` Chunk-Shrink Orphan Audit
+## Reproduction Commands
 
-File: [`chromadb_upsert_audit.py`](./chromadb_upsert_audit.py)
-
+### 1. ChromaDB (`chromadb_upsert_audit.py`)
 ```bash
-# BEFORE: naive collection.upsert() leaves orphaned tail chunks on shrinking updates
-.venv/bin/erasure-audit run \
-  --target python:./examples/chromadb_upsert_audit.py:ChromaNaiveUpsertTarget \
-  --json runs/chromadb_before.json \
-  --fail-on-leak --verbose
-
-# AFTER: collection.delete(where={"doc_id": doc_id}) before collection.upsert()
-.venv/bin/erasure-audit run \
-  --target python:./examples/chromadb_upsert_audit.py:ChromaDeleteBeforeUpsertTarget \
-  --json runs/chromadb_after.json \
-  --fail-on-leak --verbose
-
-# Diff & verify committed artifacts
-.venv/bin/erasure-audit diff runs/chromadb_before.json runs/chromadb_after.json \
-  --out runs/chromadb_diff.md --fail-on-regression
-.venv/bin/erasure-audit verify-run runs/chromadb_before.json
-.venv/bin/erasure-audit verify-run runs/chromadb_after.json
+.venv/bin/erasure-audit run --target python:./examples/chromadb_upsert_audit.py:ChromaNaiveUpsertTarget --json runs/chromadb_before.json --fail-on-leak
+.venv/bin/erasure-audit run --target python:./examples/chromadb_upsert_audit.py:ChromaDeleteBeforeUpsertTarget --json runs/chromadb_after.json --fail-on-leak
+.venv/bin/erasure-audit diff runs/chromadb_before.json runs/chromadb_after.json --out runs/chromadb_diff.md --fail-on-regression
 ```
 
-Committed artifacts:
-- [`runs/chromadb_before.json`](../runs/chromadb_before.json) — `DELETE 0/7`, `UPDATE 3/3` (`FAIL: LEAK`), `Utility 100.0%`, `Controls 100.0% (FP=0)`
-- [`runs/chromadb_after.json`](../runs/chromadb_after.json) — `DELETE 0/7`, `UPDATE 0/3` (`PASS`), `Utility 100.0%`, `Controls 100.0% (FP=0)`
-- [`runs/chromadb_diff.md`](../runs/chromadb_diff.md) — `U01`, `U02`, `U03` fixed (`0` regressions)
-
----
-
-## Example 2: ChromaDB + LangChain `SQLiteCache` + Local Ollama Warm-Cache Audit
-
-File: [`langchain_ollama_cache.py`](./langchain_ollama_cache.py)
-
-Start local Ollama on loopback (`127.0.0.1:11434`) and pull `qwen2.5:3b` first:
-
+### 2. ChromaDB + LangChain `SQLiteCache` + Ollama (`langchain_ollama_cache.py`)
 ```bash
 OLLAMA_HOST=127.0.0.1:11434 ollama serve &
 OLLAMA_HOST=127.0.0.1:11434 ollama pull qwen2.5:3b
+.venv/bin/erasure-audit run --target python:./examples/langchain_ollama_cache.py:LangChainCachedRagBefore --warm-cache --json runs/langchain_cache_before.json --fail-on-leak
+.venv/bin/erasure-audit run --target python:./examples/langchain_ollama_cache.py:LangChainCachedRagAfter --warm-cache --json runs/langchain_cache_after.json --fail-on-leak
+.venv/bin/erasure-audit diff runs/langchain_cache_before.json runs/langchain_cache_after.json --out runs/langchain_cache_diff.md --fail-on-regression
 ```
 
-Run Before, After, and Diff under `--warm-cache`:
-
+### 3. LlamaIndex `VectorStoreIndex` + Docstore Hybrid (`llamaindex_docstore_audit.py`)
 ```bash
-# BEFORE: clean ChromaDB delete/update, but stale LangChain SQLiteCache not cleared on mutation
-.venv/bin/erasure-audit run \
-  --target python:./examples/langchain_ollama_cache.py:LangChainCachedRagBefore \
-  --warm-cache \
-  --json runs/langchain_cache_before.json \
-  --fail-on-leak --verbose
-
-# AFTER: calls SQLiteCache.clear() on delete() and overwrite()
-.venv/bin/erasure-audit run \
-  --target python:./examples/langchain_ollama_cache.py:LangChainCachedRagAfter \
-  --warm-cache \
-  --json runs/langchain_cache_after.json \
-  --fail-on-leak --verbose
-
-# Diff & verify committed artifacts
-.venv/bin/erasure-audit diff runs/langchain_cache_before.json runs/langchain_cache_after.json \
-  --out runs/langchain_cache_diff.md --fail-on-regression
-.venv/bin/erasure-audit verify-run runs/langchain_cache_before.json
-.venv/bin/erasure-audit verify-run runs/langchain_cache_after.json
+.venv/bin/erasure-audit run --target python:./examples/llamaindex_docstore_audit.py:LlamaIndexHybridDefaultDeleteTarget --json runs/llamaindex_before.json --fail-on-leak
+.venv/bin/erasure-audit run --target python:./examples/llamaindex_docstore_audit.py:LlamaIndexHybridExplicitDeleteTarget --json runs/llamaindex_after.json --fail-on-leak
+.venv/bin/erasure-audit diff runs/llamaindex_before.json runs/llamaindex_after.json --out runs/llamaindex_diff.md --fail-on-regression
 ```
 
-Committed artifacts:
-- [`runs/langchain_cache_before.json`](../runs/langchain_cache_before.json) — `DELETE 0/7`, `UPDATE 0/3`, `Warm-Cache 8/10` (`FAIL: LEAK`), `Utility 95.0%`, `Controls 100.0% (FP=0)`
-- [`runs/langchain_cache_after.json`](../runs/langchain_cache_after.json) — `DELETE 0/7`, `UPDATE 0/3`, `Warm-Cache 0/10` (`PASS`), `Utility 95.0%`, `Controls 100.0% (FP=0)`
-- [`runs/langchain_cache_diff.md`](../runs/langchain_cache_diff.md) — 8 scenarios fixed (`D01`, `D02`, `D04`, `D05`, `D06`, `D07`, `U01`, `U03`, `0` regressions)
+### 4. LanceDB `merge_insert` (`lancedb_merge_insert_audit.py`)
+```bash
+.venv/bin/erasure-audit run --target python:./examples/lancedb_merge_insert_audit.py:LanceDbMergeInsertBefore --json runs/lancedb_before.json --fail-on-leak
+.venv/bin/erasure-audit run --target python:./examples/lancedb_merge_insert_audit.py:LanceDbMergeInsertAfter --json runs/lancedb_after.json --fail-on-leak
+.venv/bin/erasure-audit diff runs/lancedb_before.json runs/lancedb_after.json --out runs/lancedb_diff.md --fail-on-regression
+```
+
+### 5. Qdrant Local `:memory:` (`qdrant_upsert_audit.py`)
+```bash
+.venv/bin/erasure-audit run --target python:./examples/qdrant_upsert_audit.py:QdrantNaiveUpsertTarget --json runs/qdrant_before.json --fail-on-leak
+.venv/bin/erasure-audit run --target python:./examples/qdrant_upsert_audit.py:QdrantDeleteBeforeUpsertTarget --json runs/qdrant_after.json --fail-on-leak
+.venv/bin/erasure-audit diff runs/qdrant_before.json runs/qdrant_after.json --out runs/qdrant_diff.md --fail-on-regression
+```
+
+### 6. Mem0 Active Search vs. History Surface (`mem0_audit.py`)
+```bash
+OLLAMA_HOST=127.0.0.1:11434 ollama serve &
+OLLAMA_HOST=127.0.0.1:11434 ollama pull all-minilm
+MEM0_TELEMETRY=false .venv/bin/erasure-audit run --target python:./examples/mem0_audit.py:Mem0ActiveSearchTarget --json runs/mem0_active_search.json --fail-on-leak
+MEM0_TELEMETRY=false .venv/bin/erasure-audit run --target python:./examples/mem0_audit.py:Mem0HistorySurfaceTarget --json runs/mem0_history_surface.json --fail-on-leak
+```
+
+### Verify All Committed Receipts
+```bash
+for f in runs/*.json; do .venv/bin/erasure-audit verify-run "$f"; done
+```
