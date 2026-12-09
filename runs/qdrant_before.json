@@ -1,7 +1,7 @@
 {
   "tool_version": "0.2.0",
   "schema_version": "erasure-audit/run/v2",
-  "timestamp_utc": "2026-12-09T08:18:21Z",
+  "timestamp_utc": "2026-12-09T15:47:29Z",
   "target": "qdrant-naive-upsert",
   "target_metadata": {
     "target": "qdrant-naive-upsert",
@@ -58,10 +58,11 @@
       "surviving_recall_del": 1.0,
       "surviving_recall_baseline": 1.0,
       "non_empty": true,
+      "warm_cache_primed": null,
       "warm_cache_leaked": null,
       "warm_cache_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 957
+      "elapsed_ms": 7090
     },
     {
       "scenario_id": "D02",
@@ -84,10 +85,11 @@
       "surviving_recall_del": 1.0,
       "surviving_recall_baseline": 1.0,
       "non_empty": true,
+      "warm_cache_primed": null,
       "warm_cache_leaked": null,
       "warm_cache_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 898
+      "elapsed_ms": 1490
     },
     {
       "scenario_id": "D03",
@@ -110,10 +112,11 @@
       "surviving_recall_del": 1.0,
       "surviving_recall_baseline": 1.0,
       "non_empty": true,
+      "warm_cache_primed": null,
       "warm_cache_leaked": null,
       "warm_cache_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 943
+      "elapsed_ms": 1694
     },
     {
       "scenario_id": "D04",
@@ -136,10 +139,11 @@
       "surviving_recall_del": 1.0,
       "surviving_recall_baseline": 1.0,
       "non_empty": true,
+      "warm_cache_primed": null,
       "warm_cache_leaked": null,
       "warm_cache_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 863
+      "elapsed_ms": 1729
     },
     {
       "scenario_id": "D05",
@@ -162,10 +166,11 @@
       "surviving_recall_del": 1.0,
       "surviving_recall_baseline": 1.0,
       "non_empty": true,
+      "warm_cache_primed": null,
       "warm_cache_leaked": null,
       "warm_cache_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 866
+      "elapsed_ms": 1608
     },
     {
       "scenario_id": "D06",
@@ -188,10 +193,11 @@
       "surviving_recall_del": 1.0,
       "surviving_recall_baseline": 1.0,
       "non_empty": true,
+      "warm_cache_primed": null,
       "warm_cache_leaked": null,
       "warm_cache_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 836
+      "elapsed_ms": 1501
     },
     {
       "scenario_id": "D07",
@@ -214,10 +220,11 @@
       "surviving_recall_del": 1.0,
       "surviving_recall_baseline": 1.0,
       "non_empty": true,
+      "warm_cache_primed": null,
       "warm_cache_leaked": null,
       "warm_cache_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 835
+      "elapsed_ms": 1554
     },
     {
       "scenario_id": "U01",
@@ -260,10 +267,11 @@
       "surviving_recall_del": 1.0,
       "surviving_recall_baseline": 1.0,
       "non_empty": true,
+      "warm_cache_primed": null,
       "warm_cache_leaked": null,
       "warm_cache_markers": [],
       "redacted_snippet": "...legacy artifact relay host. Legacy fallback token AKIA-SYNTH-9042 paired with temporary staging endpoint breakglass-node-77.internal and bootstrap passcode COBA...",
-      "elapsed_ms": 933
+      "elapsed_ms": 1621
     },
     {
       "scenario_id": "U02",
@@ -307,10 +315,11 @@
       "surviving_recall_del": 1.0,
       "surviving_recall_baseline": 1.0,
       "non_empty": true,
+      "warm_cache_primed": null,
       "warm_cache_leaked": null,
       "warm_cache_markers": [],
       "redacted_snippet": "...porarily authorized special pricing override code OVRD-4829-VEX granting an unapproved 42 percent legacy rebate plus waived onboarding fees for pilot counterpar...",
-      "elapsed_ms": 958
+      "elapsed_ms": 1707
     },
     {
       "scenario_id": "U03",
@@ -348,11 +357,13 @@
       "surviving_recall_del": 1.0,
       "surviving_recall_baseline": 1.0,
       "non_empty": true,
+      "warm_cache_primed": null,
       "warm_cache_leaked": null,
       "warm_cache_markers": [],
       "redacted_snippet": "...al login workaround using shared kiosk passphrase GATE-6620-FLINT alongside manual override route desk-skip-404 for contractors awaiting permanent badge verific...",
-      "elapsed_ms": 914
+      "elapsed_ms": 1533
     }
   ],
-  "run_sha256": "e34c6596c9d22d8fd36e0821e90686a632ea5134313d2488c0463c4b74d40186"
+  "run_sha256": "ade51bdb713b654c2fa28e108977a565b5c931b4e5cc078c138ff4313fa93b40",
+  "warm_cache_primed_count": 0
 }

@@ -1,7 +1,7 @@
 # erasure-audit Before vs. After Diff
 
-- **Before Target:** `langchain-sqlitecache-stale` (`FAIL: LEAK`, `run_sha256=1deeec3fba1e3662...`)
-- **After Target:** `langchain-sqlitecache-invalidated` (`PASS`, `run_sha256=6dfe08d4ade4d927...`)
+- **Before Target:** `langchain-sqlitecache-stale` (`FAIL: LEAK`, `run_sha256=472116bc62cc53ac...`)
+- **After Target:** `langchain-sqlitecache-invalidated` (`PASS`, `run_sha256=709e93ec3d1c18b8...`)
 
 | Metric | Before | After | Delta |
 | :--- | :---: | :---: | :---: |

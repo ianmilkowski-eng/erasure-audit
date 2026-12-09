@@ -1,7 +1,7 @@
 # erasure-audit Before vs. After Diff
 
-- **Before Target:** `qdrant-naive-upsert` (`FAIL: LEAK`, `run_sha256=e34c6596c9d22d8f...`)
-- **After Target:** `qdrant-delete-before-upsert` (`PASS`, `run_sha256=41b30a1c4c68cc83...`)
+- **Before Target:** `qdrant-naive-upsert` (`FAIL: LEAK`, `run_sha256=ade51bdb713b654c...`)
+- **After Target:** `qdrant-delete-before-upsert` (`PASS`, `run_sha256=525aa9e5c0bfee83...`)
 
 | Metric | Before | After | Delta |
 | :--- | :---: | :---: | :---: |

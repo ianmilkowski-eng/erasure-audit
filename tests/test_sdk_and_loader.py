@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+import warnings
 from pathlib import Path
 from typing import Dict
 
@@ -139,6 +140,21 @@ class TestSdkAndLoader(unittest.TestCase):
             self.assertTrue(report.passed)
             self.assertEqual(report.target, "mini-file-target")
             self.assertEqual(report.scenarios_executed, 7)
+
+    def test_audit_without_reset_emits_user_warning(self) -> None:
+        store: Dict[str, str] = {}
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            audit(
+                ingest=lambda doc_id, text: store.__setitem__(doc_id, text),
+                delete=lambda doc_id: store.pop(doc_id, None),
+                query=lambda prompt: "\n".join(store.values()),
+                limit=1,
+            )
+        self.assertTrue(
+            any(issubclass(w.category, UserWarning) and "reset=" in str(w.message) for w in caught),
+            f"Expected UserWarning about reset=, got {caught}",
+        )
 
     def test_load_python_target_from_module_path(self) -> None:
         loaded = load_python_target("erasure_audit.selftest_sqlite:SqliteFts5SelfTestTarget")

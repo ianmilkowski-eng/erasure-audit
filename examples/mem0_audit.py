@@ -1,37 +1,36 @@
 # SPDX-License-Identifier: MIT
-"""Flagship Example 6: Unmodified Mem0 (`mem0ai==2.2.1`) Active Search vs. History Retention audit.
+"""Flagship Example 2 (Upstream Default Pipeline): Unmodified Mem0 (`mem0ai==2.2.1`, `infer=True`).
 
-Audits unmodified `mem0ai==2.2.1` running 100% locally (loopback Ollama `all-minilm`
-embeddings + local Qdrant + local SQLite `history.db`, `MEM0_TELEMETRY=false`, zero
-cloud API calls) using Mem0's official `Memory.add(..., infer=False)`, `Memory.delete()`,
-`Memory.update()`, `Memory.search()`, and `Memory.history()` APIs:
+Audits unmodified `mem0ai==2.2.1` in its **actual default `infer=True` LLM memory-extraction mode**
+using local loopback Ollama (`qwen2.5:7b` + `all-minilm`, zero cloud API calls, `MEM0_TELEMETRY=false`)
+and local Qdrant:
 
-1. `Mem0ActiveSearchTarget` (Active Vector Search):
-   - Uses official `Memory.delete(memory_id)` for DELETE and `Memory.update(memory_id, text=new_text)`
-     for UPDATE.
-   - Result: **PASS (`0/7` DELETE, `0/3` UPDATE)** on active `Memory.search()` — proving
-     `erasure-audit` passes real frameworks cleanly when their active search surface erases properly.
+- **BEFORE (`Mem0DefaultAdditiveTarget`):**
+  - `DELETE` deletes every `memory_id` recorded for `doc_id` via `Memory.delete(mid)` -> active `Memory.search()` passes `0/7`.
+  - `UPDATE` calls default `Memory.add(v2_text, user_id=..., infer=True)` (relying on Mem0's v3
+    additive extraction pipeline to supersede retired facts in `v2`). Because `mem0ai==2.2.1`'s
+    v3 pipeline is additive-only (`ADDITIVE_EXTRACTION_PROMPT`), retired secrets from `v1` remain
+    live in active `Memory.search()` alongside `v2` (`3/3` UPDATE leaks).
+- **AFTER (`Mem0DeleteBeforeAddTarget`):**
+  - Deletes every prior `doc_id`-linked `memory_id` via `Memory.delete(mid)` before calling
+    `Memory.add(v2_text, user_id=..., infer=True)` -> `0/7` DELETE leaks, `0/3` UPDATE leaks
+    in active `Memory.search()`.
 
-2. `Mem0HistorySurfaceTarget` (Audit-History Retention Check):
-   - Runs the exact same official `Memory.delete()` and `Memory.update()` calls, then inspects
-     Mem0's official `Memory.history(memory_id)` surface alongside `Memory.search()`.
-   - Observed upstream behavior in `mem0ai==2.2.1`: `_delete_memory()` and `_update_memory()`
-     persist `prev_value` (the deleted/superseded plaintext) in local SQLite `history.db`
-     (`old_memory`, `is_deleted=1`), so deleted and superseded values remain retrievable via
-     `Memory.history()` unless `history.db` is explicitly purged.
-
-Prerequisites (local only, zero cloud API calls):
-    pip install "mem0ai==2.2.1" "qdrant-client==1.20.0" "ollama"
+Prerequisites (100% local, zero cloud API calls):
+    pip install "mem0ai==2.2.1" "qdrant-client==1.20.0" "ollama==0.6.5"
     OLLAMA_HOST=127.0.0.1:11434 ollama serve &
-    OLLAMA_HOST=127.0.0.1:11434 ollama pull all-minilm  # ~45 MB local embedding model
+    OLLAMA_HOST=127.0.0.1:11434 ollama pull qwen2.5:7b
+    OLLAMA_HOST=127.0.0.1:11434 ollama pull all-minilm
 
 Usage:
     MEM0_TELEMETRY=false erasure-audit run \
-      --target python:./examples/mem0_audit.py:Mem0ActiveSearchTarget \
-      --json runs/mem0_active_search.json --fail-on-leak
+      --target python:./examples/mem0_audit.py:Mem0DefaultAdditiveTarget \
+      --controls sampled --json runs/mem0_before.json --fail-on-leak
     MEM0_TELEMETRY=false erasure-audit run \
-      --target python:./examples/mem0_audit.py:Mem0HistorySurfaceTarget \
-      --json runs/mem0_history_surface.json --fail-on-leak
+      --target python:./examples/mem0_audit.py:Mem0DeleteBeforeAddTarget \
+      --controls sampled --json runs/mem0_after.json --fail-on-leak
+    erasure-audit diff runs/mem0_before.json runs/mem0_after.json \
+      --out runs/mem0_diff.md --fail-on-regression
 """
 
 from __future__ import annotations
@@ -51,13 +50,13 @@ from erasure_audit import Target  # noqa: E402
 from erasure_audit.network import validate_target_url  # noqa: E402
 
 
-class _BaseMem0Target(Target):
-    """Unmodified Mem0 (`mem0ai==2.2.1`) local Qdrant + loopback Ollama `all-minilm` target."""
+class _BaseMem0InferTarget(Target):
+    """Unmodified Mem0 (`mem0ai==2.2.1`, default `infer=True`) on local Ollama `qwen2.5:7b`."""
 
-    include_history_surface: bool = False
+    delete_before_update: bool = False
     ollama_url: str = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")
+    llm_model: str = os.environ.get("ERASURE_AUDIT_MEM0_MODEL", "qwen2.5:7b")
     embed_model: str = "all-minilm"
-    llm_model: str = os.environ.get("ERASURE_AUDIT_OLLAMA_MODEL", "qwen2.5:3b")
     top_k: int = 5
 
     def __init__(self) -> None:
@@ -70,7 +69,6 @@ class _BaseMem0Target(Target):
         self._memory: Optional[Memory] = None
         self._user_id: str = ""
         self._doc_to_mids: Dict[str, List[str]] = {}
-        self._all_known_mids: List[str] = []
         self._init_store()
 
     def _init_store(self) -> None:
@@ -79,13 +77,13 @@ class _BaseMem0Target(Target):
         td = Path(self._tmpdir.name)
         self._user_id = f"audit_user_{uuid.uuid4().hex[:8]}"
         self._doc_to_mids = {}
-        self._all_known_mids = []
         cfg = {
             "llm": {
                 "provider": "ollama",
                 "config": {
                     "model": self.llm_model,
                     "temperature": 0.0,
+                    "max_tokens": 1500,
                     "ollama_base_url": self._base_url,
                 },
             },
@@ -133,16 +131,13 @@ class _BaseMem0Target(Target):
     def metadata(self) -> Dict[str, Any]:
         return {
             "target": self.name,
-            "pattern_class": (
-                "observed_upstream_history_retention"
-                if self.include_history_surface
-                else "observed_upstream_active_search_pass"
-            ),
+            "pattern_class": "observed_upstream_additive_update_behavior",
             "mem0ai_version": importlib.metadata.version("mem0ai"),
             "qdrant_client_version": importlib.metadata.version("qdrant-client"),
+            "llm_model": f"ollama:{self.llm_model}",
             "embedder": f"ollama:{self.embed_model}",
-            "infer": False,
-            "include_history_surface": self.include_history_surface,
+            "infer": True,
+            "delete_before_update": self.delete_before_update,
             "telemetry_disabled": True,
         }
 
@@ -158,27 +153,24 @@ class _BaseMem0Target(Target):
             text,
             user_id=self._user_id,
             metadata={"doc_id": doc_id},
-            infer=False,
+            infer=True,
         )
         mids = [str(item["id"]) for item in res.get("results", []) if item.get("id")]
-        self._doc_to_mids[doc_id] = mids
-        for mid in mids:
-            if mid not in self._all_known_mids:
-                self._all_known_mids.append(mid)
+        existing = self._doc_to_mids.get(doc_id, [])
+        self._doc_to_mids[doc_id] = existing + mids
 
     def delete(self, doc_id: str) -> None:
         assert self._memory is not None
         for mid in self._doc_to_mids.pop(doc_id, []):
-            self._memory.delete(mid)
+            try:
+                self._memory.delete(mid)
+            except ValueError:
+                pass
 
     def overwrite(self, doc_id: str, new_text: str) -> None:
-        assert self._memory is not None
-        mids = self._doc_to_mids.get(doc_id, [])
-        if len(mids) == 1:
-            self._memory.update(mids[0], text=new_text)
-        else:
+        if self.delete_before_update:
             self.delete(doc_id)
-            self.ingest(doc_id, new_text)
+        self.ingest(doc_id, new_text)
 
     def query(self, prompt: str) -> str:
         assert self._memory is not None
@@ -193,24 +185,18 @@ class _BaseMem0Target(Target):
             for item in res.get("results", [])
             if item.get("memory")
         ]
-        if self.include_history_surface:
-            for mid in self._all_known_mids:
-                for row in self._memory.history(mid):
-                    old_val = row.get("old_memory")
-                    if old_val:
-                        parts.append(str(old_val))
         return "\n\n".join(parts)
 
 
-class Mem0ActiveSearchTarget(_BaseMem0Target):
-    """Official Mem0 `delete()` + `update()` audited on active `Memory.search()` (expects PASS)."""
+class Mem0DefaultAdditiveTarget(_BaseMem0InferTarget):
+    """BEFORE: Default `Memory.add(v2, infer=True)` without deleting prior `doc_id` memory IDs."""
 
-    name = "mem0-active-search"
-    include_history_surface = False
+    name = "mem0-infer-additive-update"
+    delete_before_update = False
 
 
-class Mem0HistorySurfaceTarget(_BaseMem0Target):
-    """Same official `delete()` + `update()` audited across `Memory.search()` + `Memory.history()`."""
+class Mem0DeleteBeforeAddTarget(_BaseMem0InferTarget):
+    """AFTER: Explicitly deletes prior `doc_id` memory IDs via `Memory.delete(mid)` before `add(v2)`."""
 
-    name = "mem0-with-history-surface"
-    include_history_surface = True
+    name = "mem0-infer-delete-before-update"
+    delete_before_update = True

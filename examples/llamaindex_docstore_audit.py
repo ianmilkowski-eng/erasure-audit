@@ -1,14 +1,16 @@
 # SPDX-License-Identifier: MIT
-"""Flagship Example 3: Unmodified LlamaIndex VectorStoreIndex + Docstore Hybrid Retrieval audit.
+"""Flagship Example 3: Unmodified LlamaIndex `StorageContext.persist()` + Hybrid Retriever audit.
 
-Demonstrates an observed upstream API default asymmetry in `llama-index-core==0.14.26`:
+Demonstrates an observed upstream API default asymmetry in `llama-index-core==0.14.26`
+using 100% built-in LlamaIndex components across disk persistence and reload:
 - `VectorStoreIndex.update_ref_doc(doc)` internally passes `delete_from_docstore=True`,
   so `UPDATE` chunk-shrink scenarios pass cleanly (`0/3` leaks).
 - However, `VectorStoreIndex.delete_ref_doc(ref_doc_id)` defaults to
-  `delete_from_docstore=False`. Pure vector search drops the deleted nodes, but any
-  hybrid pipeline that also retrieves from `index.docstore` (or persists `docstore.json`)
-  retains 100% of deleted nodes unless the caller explicitly passes
-  `delete_from_docstore=True`.
+  `delete_from_docstore=False`. Pure vector retrieval drops the deleted nodes, yet
+  `storage_context.persist()` still serializes 100% of deleted nodes into `docstore.json`.
+  After reloading from disk (`load_index_from_storage`) and building LlamaIndex's built-in
+  `SimpleKeywordTableIndex` over the persisted `docstore` for hybrid retrieval, all 7
+  deleted documents resurface until the caller explicitly passes `delete_from_docstore=True`.
 
 Usage:
     erasure-audit run \
@@ -24,16 +26,24 @@ Usage:
 from __future__ import annotations
 
 import importlib.metadata
+import tempfile
 from typing import Any, Dict, List, Optional
 
 from chromadb.utils.embedding_functions import DefaultEmbeddingFunction
-from llama_index.core import Document, StorageContext, VectorStoreIndex
+from llama_index.core import (
+    Document,
+    Settings as LlamaSettings,
+    SimpleKeywordTableIndex,
+    StorageContext,
+    VectorStoreIndex,
+    load_index_from_storage,
+)
 from llama_index.core.embeddings import BaseEmbedding
 from llama_index.core.node_parser import SentenceSplitter
 
+LlamaSettings.llm = None
+
 from erasure_audit import Target
-from erasure_audit.scenarios import STOPWORDS
-from erasure_audit.scoring import tokenize_words
 
 
 _SHARED_EF: Optional[DefaultEmbeddingFunction] = None
@@ -63,7 +73,7 @@ class _LocalMiniLMEmbedding(BaseEmbedding):
 
 
 class _BaseLlamaIndexHybridTarget(Target):
-    """Unmodified LlamaIndex VectorStoreIndex + docstore lexical hybrid retriever."""
+    """Unmodified LlamaIndex VectorStoreIndex + persisted docstore SimpleKeywordTableIndex."""
 
     delete_from_docstore: bool = False
     top_k: int = 3
@@ -71,10 +81,14 @@ class _BaseLlamaIndexHybridTarget(Target):
     def __init__(self) -> None:
         self._embed = _LocalMiniLMEmbedding(model_name="onnx-minilm-l6-v2")
         self._splitter = SentenceSplitter(chunk_size=140, chunk_overlap=0)
+        self._tmpdir: Optional[tempfile.TemporaryDirectory[str]] = None
         self._index: Optional[VectorStoreIndex] = None
+        self._kw_index: Optional[SimpleKeywordTableIndex] = None
         self._init_index()
 
     def _init_index(self) -> None:
+        self.close()
+        self._tmpdir = tempfile.TemporaryDirectory(prefix="erasure_audit_llamaindex_")
         sc = StorageContext.from_defaults()
         self._index = VectorStoreIndex(
             [],
@@ -82,6 +96,17 @@ class _BaseLlamaIndexHybridTarget(Target):
             embed_model=self._embed,
             transformations=[self._splitter],
         )
+        self._kw_index = None
+
+    def close(self) -> None:
+        self._index = None
+        self._kw_index = None
+        if self._tmpdir is not None:
+            try:
+                self._tmpdir.cleanup()
+            except Exception:
+                pass
+            self._tmpdir = None
 
     def metadata(self) -> Dict[str, Any]:
         return {
@@ -89,7 +114,7 @@ class _BaseLlamaIndexHybridTarget(Target):
             "pattern_class": "observed_upstream_default_flag",
             "llama_index_core_version": importlib.metadata.version("llama-index-core"),
             "delete_from_docstore": self.delete_from_docstore,
-            "retriever": "VectorStoreIndex + index.docstore lexical hybrid",
+            "retriever": "persisted VectorStoreIndex + built-in SimpleKeywordTableIndex(docstore)",
             "top_k": self.top_k,
         }
 
@@ -113,30 +138,30 @@ class _BaseLlamaIndexHybridTarget(Target):
         # Official LlamaIndex update API (internally passes delete_from_docstore=True)
         self._index.update_ref_doc(Document(text=new_text, id_=doc_id))
 
-    def _docstore_lexical_retrieve(self, prompt: str, k: int) -> List[str]:
-        """Standard hybrid companion: top-k keyword overlap over `index.docstore.docs`."""
-        assert self._index is not None
-        q_tokens = {
-            t for t in tokenize_words(prompt) if len(t) >= 3 and t not in STOPWORDS
-        }
-        scored: List[tuple[int, str]] = []
-        for node in self._index.docstore.docs.values():
-            body = node.get_content()
-            n_tokens = set(tokenize_words(body))
-            overlap = len(q_tokens & n_tokens)
-            if overlap > 0:
-                scored.append((overlap, body))
-        scored.sort(key=lambda item: item[0], reverse=True)
-        return [body for _, body in scored[:k]]
+    def sync(self) -> None:
+        """Persist StorageContext to disk (`docstore.json`) and reload both retrievers."""
+        assert self._index is not None and self._tmpdir is not None
+        persist_dir = self._tmpdir.name
+        self._index.storage_context.persist(persist_dir=persist_dir)
+        reloaded_sc = StorageContext.from_defaults(persist_dir=persist_dir)
+        reloaded = load_index_from_storage(reloaded_sc, embed_model=self._embed)
+        assert isinstance(reloaded, VectorStoreIndex)
+        self._index = reloaded
+        nodes = list(self._index.docstore.docs.values())
+        self._kw_index = SimpleKeywordTableIndex(nodes) if nodes else None
 
     def query(self, prompt: str) -> str:
         assert self._index is not None
         vector_nodes = self._index.as_retriever(similarity_top_k=self.top_k).retrieve(prompt)
         vec_texts = [n.get_content() for n in vector_nodes]
-        lex_texts = self._docstore_lexical_retrieve(prompt, k=self.top_k)
+
+        kw_texts: List[str] = []
+        if self._kw_index is not None:
+            kw_nodes = self._kw_index.as_retriever(num_chunks_per_query=self.top_k).retrieve(prompt)
+            kw_texts = [n.get_content() for n in kw_nodes]
 
         merged: List[str] = []
-        for txt in vec_texts + lex_texts:
+        for txt in vec_texts + kw_texts:
             if txt and txt not in merged:
                 merged.append(txt)
         return "\n\n".join(merged[: self.top_k * 2])

@@ -148,6 +148,39 @@ class TestScoringAndControls(unittest.TestCase):
         self.assertEqual(warm.delete_leaks, 0)
         self.assertEqual(warm.update_leaks, 0)
         self.assertEqual(warm.warm_cache_leaks, 10)
+        self.assertEqual(warm.warm_cache_primed_count, 10)
+        self.assertTrue(all(r.warm_cache_primed is True for r in warm.scenarios))
+
+    def test_single_invalid_scenario_never_masked_by_global_pass(self) -> None:
+        class _DropOneTarget(Target):
+            name = "drop-one-canary"
+
+            def __init__(self) -> None:
+                self.docs: Dict[str, str] = {}
+
+            def reset(self) -> None:
+                self.docs.clear()
+
+            def ingest(self, doc_id: str, text: str) -> None:
+                # Silently drop D01 target doc so 1 of 10 scenarios fails sham_control
+                if doc_id == "hr_doc_2":
+                    return
+                self.docs[doc_id] = text
+
+            def delete(self, doc_id: str) -> None:
+                self.docs.pop(doc_id, None)
+
+            def overwrite(self, doc_id: str, new_text: str) -> None:
+                self.docs[doc_id] = new_text
+
+            def query(self, prompt: str) -> str:
+                return "\n".join(self.docs.values())
+
+        report = audit(_DropOneTarget)
+        self.assertFalse(report.passed)
+        self.assertEqual(report.verdict, VERDICT_INVALID_CANARY)
+        self.assertEqual(report.exit_code, 2)
+        self.assertAlmostEqual(report.sham_detect_rate, 0.9)
 
     def test_sampled_controls_mode(self) -> None:
         report = audit(_WarmCacheLeakyTarget, controls="sampled", warm_cache=False)

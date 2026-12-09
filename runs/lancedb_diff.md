@@ -1,7 +1,7 @@
 # erasure-audit Before vs. After Diff
 
-- **Before Target:** `lancedb-merge-insert-unscoped` (`FAIL: LEAK`, `run_sha256=f9a93dcf3c4a331c...`)
-- **After Target:** `lancedb-merge-insert-scoped` (`PASS`, `run_sha256=416d031f9a5e1696...`)
+- **Before Target:** `lancedb-merge-insert-unscoped` (`FAIL: LEAK`, `run_sha256=d2983f35e66b83cf...`)
+- **After Target:** `lancedb-merge-insert-scoped` (`PASS`, `run_sha256=244f273d41c86377...`)
 
 | Metric | Before | After | Delta |
 | :--- | :---: | :---: | :---: |

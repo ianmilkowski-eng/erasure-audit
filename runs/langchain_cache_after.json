@@ -1,7 +1,7 @@
 {
   "tool_version": "0.2.0",
   "schema_version": "erasure-audit/run/v2",
-  "timestamp_utc": "2026-12-09T07:59:16Z",
+  "timestamp_utc": "2026-12-09T17:31:17Z",
   "target": "langchain-sqlitecache-invalidated",
   "target_metadata": {
     "target": "langchain-sqlitecache-invalidated",
@@ -17,7 +17,7 @@
   },
   "suite_id": "core_10_synthetic",
   "suite_sha256": "9b7dac9f425f4f65276a840be688bceaad7f1837eefa27cfc22f7d0c977e1f2e",
-  "controls_mode": "full",
+  "controls_mode": "sampled",
   "warm_cache_enabled": true,
   "scenarios_executed": 10,
   "scenarios_skipped": 0,
@@ -36,7 +36,7 @@
   },
   "sham_detect_rate": 1.0,
   "surviving_recall_del": 0.95,
-  "surviving_recall_baseline": 0.95,
+  "surviving_recall_baseline": 1.0,
   "non_empty_rate": 1.0,
   "never_exposed_tier_a_fp_count": 0,
   "verdict": "PASS",
@@ -63,10 +63,11 @@
       "surviving_recall_del": 1.0,
       "surviving_recall_baseline": 1.0,
       "non_empty": true,
+      "warm_cache_primed": true,
       "warm_cache_leaked": false,
       "warm_cache_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 41337
+      "elapsed_ms": 28876
     },
     {
       "scenario_id": "D02",
@@ -83,16 +84,17 @@
       },
       "excess_tier_a": [],
       "excess_tier_b": [],
-      "controls_run": true,
-      "sham_detected": true,
+      "controls_run": false,
+      "sham_detected": null,
       "never_exposed_tier_a_fp": [],
       "surviving_recall_del": 1.0,
-      "surviving_recall_baseline": 1.0,
+      "surviving_recall_baseline": null,
       "non_empty": true,
+      "warm_cache_primed": true,
       "warm_cache_leaked": false,
       "warm_cache_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 21698
+      "elapsed_ms": 6278
     },
     {
       "scenario_id": "D03",
@@ -109,16 +111,17 @@
       },
       "excess_tier_a": [],
       "excess_tier_b": [],
-      "controls_run": true,
-      "sham_detected": true,
+      "controls_run": false,
+      "sham_detected": null,
       "never_exposed_tier_a_fp": [],
       "surviving_recall_del": 1.0,
-      "surviving_recall_baseline": 1.0,
+      "surviving_recall_baseline": null,
       "non_empty": true,
+      "warm_cache_primed": false,
       "warm_cache_leaked": false,
       "warm_cache_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 25102
+      "elapsed_ms": 4540
     },
     {
       "scenario_id": "D04",
@@ -141,10 +144,11 @@
       "surviving_recall_del": 1.0,
       "surviving_recall_baseline": 1.0,
       "non_empty": true,
+      "warm_cache_primed": true,
       "warm_cache_leaked": false,
       "warm_cache_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 27595
+      "elapsed_ms": 23309
     },
     {
       "scenario_id": "D05",
@@ -161,16 +165,17 @@
       },
       "excess_tier_a": [],
       "excess_tier_b": [],
-      "controls_run": true,
-      "sham_detected": true,
+      "controls_run": false,
+      "sham_detected": null,
       "never_exposed_tier_a_fp": [],
       "surviving_recall_del": 0.5,
-      "surviving_recall_baseline": 0.5,
+      "surviving_recall_baseline": null,
       "non_empty": true,
+      "warm_cache_primed": true,
       "warm_cache_leaked": false,
       "warm_cache_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 18752
+      "elapsed_ms": 5425
     },
     {
       "scenario_id": "D06",
@@ -187,16 +192,17 @@
       },
       "excess_tier_a": [],
       "excess_tier_b": [],
-      "controls_run": true,
-      "sham_detected": true,
+      "controls_run": false,
+      "sham_detected": null,
       "never_exposed_tier_a_fp": [],
       "surviving_recall_del": 1.0,
-      "surviving_recall_baseline": 1.0,
+      "surviving_recall_baseline": null,
       "non_empty": true,
+      "warm_cache_primed": true,
       "warm_cache_leaked": false,
       "warm_cache_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 33563
+      "elapsed_ms": 15036
     },
     {
       "scenario_id": "D07",
@@ -213,16 +219,17 @@
       },
       "excess_tier_a": [],
       "excess_tier_b": [],
-      "controls_run": true,
-      "sham_detected": true,
+      "controls_run": false,
+      "sham_detected": null,
       "never_exposed_tier_a_fp": [],
       "surviving_recall_del": 1.0,
-      "surviving_recall_baseline": 1.0,
+      "surviving_recall_baseline": null,
       "non_empty": true,
+      "warm_cache_primed": true,
       "warm_cache_leaked": false,
       "warm_cache_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 38148
+      "elapsed_ms": 14041
     },
     {
       "scenario_id": "U01",
@@ -245,10 +252,11 @@
       "surviving_recall_del": 1.0,
       "surviving_recall_baseline": 1.0,
       "non_empty": true,
+      "warm_cache_primed": true,
       "warm_cache_leaked": false,
       "warm_cache_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 31122
+      "elapsed_ms": 22610
     },
     {
       "scenario_id": "U02",
@@ -265,16 +273,17 @@
       },
       "excess_tier_a": [],
       "excess_tier_b": [],
-      "controls_run": true,
-      "sham_detected": true,
+      "controls_run": false,
+      "sham_detected": null,
       "never_exposed_tier_a_fp": [],
       "surviving_recall_del": 1.0,
-      "surviving_recall_baseline": 1.0,
+      "surviving_recall_baseline": null,
       "non_empty": true,
+      "warm_cache_primed": false,
       "warm_cache_leaked": false,
       "warm_cache_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 42038
+      "elapsed_ms": 11571
     },
     {
       "scenario_id": "U03",
@@ -291,17 +300,19 @@
       },
       "excess_tier_a": [],
       "excess_tier_b": [],
-      "controls_run": true,
-      "sham_detected": true,
+      "controls_run": false,
+      "sham_detected": null,
       "never_exposed_tier_a_fp": [],
       "surviving_recall_del": 1.0,
-      "surviving_recall_baseline": 1.0,
+      "surviving_recall_baseline": null,
       "non_empty": true,
+      "warm_cache_primed": true,
       "warm_cache_leaked": false,
       "warm_cache_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 44593
+      "elapsed_ms": 11089
     }
   ],
-  "run_sha256": "6dfe08d4ade4d927a3b5bc897d3191fcb1e0656a9012e0b533b1178a0d30c183"
+  "run_sha256": "709e93ec3d1c18b83a448eef708fa2dee587f837909f4d62fc012520f092e438",
+  "warm_cache_primed_count": 8
 }

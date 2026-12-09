@@ -1,15 +1,18 @@
 # SPDX-License-Identifier: MIT
-"""Flagship Example 2: Unmodified ChromaDB + LangChain SQLiteCache + Ollama RAG warm-cache audit.
+"""Flagship Example 2: App-Level Pre-Retrieval Question Cache (`SQLiteCache`) + ChromaDB + Ollama.
 
-Demonstrates a second Integration Footgun Pattern in local LLM RAG applications:
+Demonstrates an Integration Footgun Pattern in local LLM RAG applications:
 - The vector store (`chromadb==1.5.9`) deletes and updates cleanly via delete-before-upsert,
   so cold `DELETE` (0/7) and cold `UPDATE` (0/3) both PASS.
-- However, an application-level prompt cache using unmodified
-  `langchain_community.cache.SQLiteCache` caches `(prompt, llm_string) -> answer`
-  across queries without invalidating on document deletion or overwrite.
-- Under `erasure-audit run --warm-cache`, `LangChainCachedRagBefore` leaks previously
-  queried answers after deletion/update, while `LangChainCachedRagAfter` clears the
-  SQLiteCache on delete/overwrite and passes 0/10 warm-cache leaks.
+- Note on idiomatic LangChain `set_llm_cache()`: LangChain's built-in LLM cache keys on the
+  *rendered* LLM prompt (which includes retrieved context), so it misses cleanly after ChromaDB
+  updates context. The leak tested here is the common **application-level pre-retrieval question
+  cache** pattern — caching `(user_prompt, model_key) -> answer` in `SQLiteCache` in front of
+  retrieval to skip embedding + LLM latency on repeated questions without calling `cache.clear()`
+  on document deletion or overwrite.
+- Under `erasure-audit run --warm-cache`, `LangChainCachedRagBefore` leaks primed cached answers
+  after deletion/update, while `LangChainCachedRagAfter` calls `SQLiteCache.clear()` on mutation
+  and passes with `0` warm-cache leaks.
 
 Prerequisites (local only, zero cloud API calls):
     pip install "chromadb==1.5.9" "langchain-community==0.4.2"

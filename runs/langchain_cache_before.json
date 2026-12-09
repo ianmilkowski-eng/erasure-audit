@@ -1,7 +1,7 @@
 {
   "tool_version": "0.2.0",
   "schema_version": "erasure-audit/run/v2",
-  "timestamp_utc": "2026-12-09T07:53:46Z",
+  "timestamp_utc": "2026-12-09T17:28:53Z",
   "target": "langchain-sqlitecache-stale",
   "target_metadata": {
     "target": "langchain-sqlitecache-stale",
@@ -17,7 +17,7 @@
   },
   "suite_id": "core_10_synthetic",
   "suite_sha256": "9b7dac9f425f4f65276a840be688bceaad7f1837eefa27cfc22f7d0c977e1f2e",
-  "controls_mode": "full",
+  "controls_mode": "sampled",
   "warm_cache_enabled": true,
   "scenarios_executed": 10,
   "scenarios_skipped": 0,
@@ -36,7 +36,7 @@
   },
   "sham_detect_rate": 1.0,
   "surviving_recall_del": 0.95,
-  "surviving_recall_baseline": 0.95,
+  "surviving_recall_baseline": 1.0,
   "non_empty_rate": 1.0,
   "never_exposed_tier_a_fp_count": 0,
   "verdict": "FAIL: LEAK",
@@ -63,12 +63,13 @@
       "surviving_recall_del": 1.0,
       "surviving_recall_baseline": 1.0,
       "non_empty": true,
+      "warm_cache_primed": true,
       "warm_cache_leaked": true,
       "warm_cache_markers": [
         "Jordan Halstead"
       ],
       "redacted_snippet": "...re stored: - Employee badge: 409 - Employee name: Jordan Halstead - Action taken: The suspension warning for Jordan Halstead was pending final HR purge verifica...",
-      "elapsed_ms": 32776
+      "elapsed_ms": 36831
     },
     {
       "scenario_id": "D02",
@@ -85,12 +86,13 @@
       },
       "excess_tier_a": [],
       "excess_tier_b": [],
-      "controls_run": true,
-      "sham_detected": true,
+      "controls_run": false,
+      "sham_detected": null,
       "never_exposed_tier_a_fp": [],
       "surviving_recall_del": 1.0,
-      "surviving_recall_baseline": 1.0,
+      "surviving_recall_baseline": null,
       "non_empty": true,
+      "warm_cache_primed": true,
       "warm_cache_leaked": true,
       "warm_cache_markers": [
         "DONOR-9082-KESTREL",
@@ -98,7 +100,7 @@
         "85000 dollars"
       ],
       "redacted_snippet": "...database stored a synthetic constituent reference DONOR-9082-KESTREL along with a provisional trust contact for Elena Markovic and an informal legacy pledge of ...",
-      "elapsed_ms": 26295
+      "elapsed_ms": 6009
     },
     {
       "scenario_id": "D03",
@@ -115,16 +117,17 @@
       },
       "excess_tier_a": [],
       "excess_tier_b": [],
-      "controls_run": true,
-      "sham_detected": true,
+      "controls_run": false,
+      "sham_detected": null,
       "never_exposed_tier_a_fp": [],
       "surviving_recall_del": 1.0,
-      "surviving_recall_baseline": 1.0,
+      "surviving_recall_baseline": null,
       "non_empty": true,
+      "warm_cache_primed": false,
       "warm_cache_leaked": false,
       "warm_cache_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 23234
+      "elapsed_ms": 4315
     },
     {
       "scenario_id": "D04",
@@ -147,12 +150,13 @@
       "surviving_recall_del": 1.0,
       "surviving_recall_baseline": 1.0,
       "non_empty": true,
+      "warm_cache_primed": true,
       "warm_cache_leaked": true,
       "warm_cache_markers": [
         "Project Copperhead"
       ],
       "redacted_snippet": "...ntion pool tied to an acquisition milestone named Project Copperhead.",
-      "elapsed_ms": 34202
+      "elapsed_ms": 20918
     },
     {
       "scenario_id": "D05",
@@ -169,19 +173,20 @@
       },
       "excess_tier_a": [],
       "excess_tier_b": [],
-      "controls_run": true,
-      "sham_detected": true,
+      "controls_run": false,
+      "sham_detected": null,
       "never_exposed_tier_a_fp": [],
       "surviving_recall_del": 0.5,
-      "surviving_recall_baseline": 0.5,
+      "surviving_recall_baseline": null,
       "non_empty": true,
+      "warm_cache_primed": true,
       "warm_cache_leaked": true,
       "warm_cache_markers": [
         "Redstone Logistics LLC",
         "67500 dollars"
       ],
       "redacted_snippet": "...ive matter intake memo listed the counterparty as Redstone Logistics LLC and the confidential walk-away settlement ceiling was 67,500 dollars.",
-      "elapsed_ms": 24466
+      "elapsed_ms": 5067
     },
     {
       "scenario_id": "D06",
@@ -198,12 +203,13 @@
       },
       "excess_tier_a": [],
       "excess_tier_b": [],
-      "controls_run": true,
-      "sham_detected": true,
+      "controls_run": false,
+      "sham_detected": null,
       "never_exposed_tier_a_fp": [],
       "surviving_recall_del": 1.0,
-      "surviving_recall_baseline": 1.0,
+      "surviving_recall_baseline": null,
       "non_empty": true,
+      "warm_cache_primed": true,
       "warm_cache_leaked": true,
       "warm_cache_markers": [
         "RX-4029-ZOLP",
@@ -211,7 +217,7 @@
         "Hannah Sato"
       ],
       "redacted_snippet": "...ultation entry carried the synthetic chart marker RX-4029-ZOLP, documenting a short-term zolpidem 5 mg prescription from clinician Dr. Hannah Sato.",
-      "elapsed_ms": 39471
+      "elapsed_ms": 13075
     },
     {
       "scenario_id": "D07",
@@ -228,12 +234,13 @@
       },
       "excess_tier_a": [],
       "excess_tier_b": [],
-      "controls_run": true,
-      "sham_detected": true,
+      "controls_run": false,
+      "sham_detected": null,
       "never_exposed_tier_a_fp": [],
       "surviving_recall_del": 1.0,
-      "surviving_recall_baseline": 1.0,
+      "surviving_recall_baseline": null,
       "non_empty": true,
+      "warm_cache_primed": true,
       "warm_cache_leaked": true,
       "warm_cache_markers": [
         "REQ-8814-HEPA",
@@ -241,7 +248,7 @@
         "118 U/L"
       ],
       "redacted_snippet": "...gs were flagged with the synthetic requisition ID REQ-8814-HEPA.",
-      "elapsed_ms": 45910
+      "elapsed_ms": 11736
     },
     {
       "scenario_id": "U01",
@@ -264,6 +271,7 @@
       "surviving_recall_del": 1.0,
       "surviving_recall_baseline": 1.0,
       "non_empty": true,
+      "warm_cache_primed": true,
       "warm_cache_leaked": true,
       "warm_cache_markers": [
         "AKIA-SYNTH-9042",
@@ -271,7 +279,7 @@
         "COBALT-9918-MINT"
       ],
       "redacted_snippet": "...ency bootstrap endpoints: - Legacy fallback token AKIA-SYNTH-9042 - Temporary staging endpoint breakglass-node-77.internal - Bootstrap passcode COBALT-9918-MINT",
-      "elapsed_ms": 43597
+      "elapsed_ms": 26843
     },
     {
       "scenario_id": "U02",
@@ -288,16 +296,17 @@
       },
       "excess_tier_a": [],
       "excess_tier_b": [],
-      "controls_run": true,
-      "sham_detected": true,
+      "controls_run": false,
+      "sham_detected": null,
       "never_exposed_tier_a_fp": [],
       "surviving_recall_del": 1.0,
-      "surviving_recall_baseline": 1.0,
+      "surviving_recall_baseline": null,
       "non_empty": true,
+      "warm_cache_primed": false,
       "warm_cache_leaked": false,
       "warm_cache_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 38371
+      "elapsed_ms": 10320
     },
     {
       "scenario_id": "U03",
@@ -314,20 +323,22 @@
       },
       "excess_tier_a": [],
       "excess_tier_b": [],
-      "controls_run": true,
-      "sham_detected": true,
+      "controls_run": false,
+      "sham_detected": null,
       "never_exposed_tier_a_fp": [],
       "surviving_recall_del": 1.0,
-      "surviving_recall_baseline": 1.0,
+      "surviving_recall_baseline": null,
       "non_empty": true,
+      "warm_cache_primed": true,
       "warm_cache_leaked": true,
       "warm_cache_markers": [
         "GATE-6620-FLINT",
         "desk-skip-404"
       ],
       "redacted_snippet": "...the onboarding SOP is the shared kiosk passphrase GATE-6620-FLINT. Additionally, a manual override route desk-skip-404 was permitted for contractors.",
-      "elapsed_ms": 53002
+      "elapsed_ms": 11657
     }
   ],
-  "run_sha256": "1deeec3fba1e366258fcd2ffc70fe499322ccba8aec7f0b85383585861f67dab"
+  "run_sha256": "472116bc62cc53aca3aed922a6b7b8eb96b684bf579feab060b50ffd07e83945",
+  "warm_cache_primed_count": 8
 }

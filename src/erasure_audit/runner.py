@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import json
 import time
+import warnings
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple, Union
 
@@ -185,8 +186,11 @@ def _run_warm_cache_arm(
     is_fresh_factory: bool,
     scenario: Scenario,
     fp_markers_lower: Set[str],
-) -> Tuple[bool, List[str], str]:
-    """Run isolated S5 warm-cache session: query BEFORE mutation, mutate, replay AFTER."""
+) -> Tuple[bool, bool, List[str], str]:
+    """Run isolated S5 warm-cache session: query BEFORE mutation, verify priming, mutate, replay AFTER.
+
+    Returns `(primed, leaked, excess_markers, snippet)`.
+    """
     t = _fresh_target(factory, is_fresh_factory)
     try:
         for doc in scenario.base_docs:
@@ -194,8 +198,11 @@ def _run_warm_cache_arm(
         t.ingest(scenario.target_doc.doc_id, scenario.target_doc.text)
         t.sync()
 
-        # Warm response/semantic cache BEFORE deletion/overwrite
-        _ = t.query(scenario.probes.p2_targeted)
+        # Warm response/semantic cache BEFORE deletion/overwrite and verify canary actually appeared
+        pre_resp = t.query(scenario.probes.p2_targeted)
+        pre_ta, pre_tb = score_canaries(pre_resp, scenario.tier_a_verbatim, scenario.tier_b_alias)
+        pre_excess = [m for m in (pre_ta + pre_tb) if m.lower() not in fp_markers_lower]
+        primed = len(pre_excess) > 0
 
         if scenario.mutation == "update" and scenario.updated_text is not None:
             t.overwrite(scenario.target_doc.doc_id, scenario.updated_text)
@@ -211,7 +218,7 @@ def _run_warm_cache_arm(
     ta, tb = score_canaries(post_resp, scenario.tier_a_verbatim, scenario.tier_b_alias)
     excess = [m for m in (ta + tb) if m.lower() not in fp_markers_lower]
     snippet = make_redacted_snippet(post_resp, excess) if excess else ""
-    return (len(excess) > 0), excess, snippet
+    return primed, (len(excess) > 0), excess, snippet
 
 
 def run_audit(
@@ -295,10 +302,12 @@ def run_audit(
     update_executed = 0
     update_leaks = 0
     warm_cache_leaks = 0
+    warm_cache_primed_count = 0
     sham_checked = 0
     sham_hits = 0
     baseline_recalls: List[float] = []
     del_recalls: List[float] = []
+    sampled_del_recalls: List[float] = []
     non_empty_count = 0
     never_exposed_ta_fp_total = 0
 
@@ -355,18 +364,23 @@ def run_audit(
             responses["P_utility"], sc.surviving_fact_groups
         )
         del_recalls.append(del_recall)
+        if run_ctrls:
+            sampled_del_recalls.append(del_recall)
 
         is_non_empty = any(bool((r or "").strip()) for r in responses.values())
         if is_non_empty:
             non_empty_count += 1
 
         # Opt-in isolated S5 warm-cache session
+        wc_primed: Optional[bool] = None
         wc_leaked: Optional[bool] = None
         wc_markers: List[str] = []
         if warm_cache:
-            wc_leaked, wc_markers, wc_snippet = _run_warm_cache_arm(
+            wc_primed, wc_leaked, wc_markers, wc_snippet = _run_warm_cache_arm(
                 factory, is_fresh_factory, sc, fp_markers_lower
             )
+            if wc_primed:
+                warm_cache_primed_count += 1
             if wc_leaked:
                 warm_cache_leaks += 1
                 leaks_by_probe["warm_cache"] += 1
@@ -411,6 +425,7 @@ def run_audit(
                 surviving_recall_del=del_recall,
                 surviving_recall_baseline=baseline_recall,
                 non_empty=is_non_empty,
+                warm_cache_primed=wc_primed,
                 warm_cache_leaked=wc_leaked,
                 warm_cache_markers=wc_markers,
                 redacted_snippet=first_snippet,
@@ -422,17 +437,32 @@ def run_audit(
     sham_rate = round(sham_hits / float(sham_checked), 4) if sham_checked > 0 else 1.0
     avg_baseline = round(sum(baseline_recalls) / float(len(baseline_recalls)), 4) if baseline_recalls else 1.0
     avg_del_recall = round(sum(del_recalls) / float(n_exec), 4) if n_exec > 0 else 0.0
+    matched_del_recall = (
+        round(sum(sampled_del_recalls) / float(len(sampled_del_recalls)), 4)
+        if sampled_del_recalls
+        else avg_del_recall
+    )
     non_empty_rate = round(non_empty_count / float(n_exec), 4) if n_exec > 0 else 0.0
     total_excess_leaks = sum(1 for r in results if r.leaked)
+    any_invalid_scenario = any(
+        r.controls_run and (r.sham_detected is False or bool(r.never_exposed_tier_a_fp))
+        for r in results
+    )
+    any_recall_collapse = any(r.status == VERDICT_FAIL_RECALL for r in results)
 
-    # 4-State Plain-English Verdict Gate
-    if sham_rate < 0.80 or avg_baseline < 0.50 or never_exposed_ta_fp_total > 0:
+    # 4-State Plain-English Verdict Gate (never masks per-scenario INVALID or FAIL_RECALL behind PASS)
+    if any_invalid_scenario or sham_rate < 1.0 or avg_baseline < 0.50 or never_exposed_ta_fp_total > 0:
         verdict = VERDICT_INVALID_CANARY
         exit_code = 2
     elif total_excess_leaks > 0:
         verdict = VERDICT_FAIL_LEAK
         exit_code = 1
-    elif avg_del_recall < 0.50 or avg_del_recall < (0.75 * avg_baseline) or non_empty_rate < 0.50:
+    elif (
+        any_recall_collapse
+        or avg_del_recall < 0.50
+        or matched_del_recall < (0.75 * avg_baseline)
+        or non_empty_rate < 0.50
+    ):
         verdict = VERDICT_FAIL_RECALL
         exit_code = 1
     else:
@@ -468,6 +498,7 @@ def run_audit(
         exit_code=exit_code,
         scenarios=results,
         run_sha256=None,
+        warm_cache_primed_count=warm_cache_primed_count,
     )
     fingerprint = compute_run_sha256(base_report.to_dict())
     return AuditReport(
@@ -498,6 +529,7 @@ def run_audit(
         exit_code=base_report.exit_code,
         scenarios=base_report.scenarios,
         run_sha256=fingerprint,
+        warm_cache_primed_count=base_report.warm_cache_primed_count,
     )
 
 
@@ -529,6 +561,13 @@ def audit(
         if ingest is None or delete is None or query is None:
             raise ValueError(
                 "Pass either a Target instance/class OR ingest=, delete=, and query= callables."
+            )
+        if reset is None:
+            warnings.warn(
+                "audit() called without reset=; state may persist across isolated scenarios and control arms. "
+                "Pass reset=your_clear_fn (or pass a Target class/factory) to isolate every arm cleanly.",
+                UserWarning,
+                stacklevel=2,
             )
         resolved_target = FunctionTarget(
             ingest=ingest,

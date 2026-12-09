@@ -58,6 +58,19 @@ def _start_test_http_server(required_token: str) -> Tuple[http.server.ThreadingH
                 # Deliberately echo token on a special probe to verify client scrubbing
                 if data.get("prompt") == "ECHO_SECRET_TEST":
                     self._send_json(200, {"output": f"leaked {required_token} token"})
+                elif data.get("prompt") == "REDIRECT_SSRF_TEST":
+                    self.send_response(307)
+                    self.send_header("Location", "http://169.254.169.254/latest/meta-data/")
+                    self.end_headers()
+                elif data.get("prompt") == "BOUNDARY_SECRET_ERROR":
+                    # Place token straddling byte 250 to verify scrubbing happens BEFORE slicing
+                    body = ("x" * 240) + required_token + "tail"
+                    raw = body.encode("utf-8")
+                    self.send_response(500)
+                    self.send_header("Content-Type", "text/plain")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    self.wfile.write(raw)
                 else:
                     self._send_json(200, {"output": "\n".join(store.values())})
             else:
@@ -159,6 +172,17 @@ class TestNetworkAndHttp(unittest.TestCase):
             scrubbed_resp = t_full.query("ECHO_SECRET_TEST")
             self.assertNotIn(secret, scrubbed_resp)
             self.assertIn("[REDACTED]", scrubbed_resp)
+
+            # Verify HTTP 307 redirect to 169.254.169.254 is blocked
+            with self.assertRaises(HttpTargetError) as r_ctx:
+                t_full.query("REDIRECT_SSRF_TEST")
+            self.assertIn("redirect", str(r_ctx.exception).lower())
+
+            # Verify secret straddling byte 250 in HTTP 500 error body is scrubbed BEFORE slicing
+            with self.assertRaises(HttpTargetError) as b_ctx:
+                t_full.query("BOUNDARY_SECRET_ERROR")
+            self.assertNotIn(secret[:10], str(b_ctx.exception))
+            self.assertIn("[REDACTED]", str(b_ctx.exception))
 
             # Verify secret is also scrubbed from HTTP error exceptions
             os.environ[env_key] = "WRONG_SECRET_999"

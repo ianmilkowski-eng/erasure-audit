@@ -1,7 +1,7 @@
 {
   "tool_version": "0.2.0",
   "schema_version": "erasure-audit/run/v2",
-  "timestamp_utc": "2026-12-09T08:18:31Z",
+  "timestamp_utc": "2026-12-09T15:49:35Z",
   "target": "qdrant-delete-before-upsert",
   "target_metadata": {
     "target": "qdrant-delete-before-upsert",
@@ -58,10 +58,11 @@
       "surviving_recall_del": 1.0,
       "surviving_recall_baseline": 1.0,
       "non_empty": true,
+      "warm_cache_primed": null,
       "warm_cache_leaked": null,
       "warm_cache_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 843
+      "elapsed_ms": 1711
     },
     {
       "scenario_id": "D02",
@@ -84,10 +85,11 @@
       "surviving_recall_del": 1.0,
       "surviving_recall_baseline": 1.0,
       "non_empty": true,
+      "warm_cache_primed": null,
       "warm_cache_leaked": null,
       "warm_cache_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 834
+      "elapsed_ms": 13818
     },
     {
       "scenario_id": "D03",
@@ -110,10 +112,11 @@
       "surviving_recall_del": 1.0,
       "surviving_recall_baseline": 1.0,
       "non_empty": true,
+      "warm_cache_primed": null,
       "warm_cache_leaked": null,
       "warm_cache_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 874
+      "elapsed_ms": 14229
     },
     {
       "scenario_id": "D04",
@@ -136,10 +139,11 @@
       "surviving_recall_del": 1.0,
       "surviving_recall_baseline": 1.0,
       "non_empty": true,
+      "warm_cache_primed": null,
       "warm_cache_leaked": null,
       "warm_cache_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 857
+      "elapsed_ms": 5157
     },
     {
       "scenario_id": "D05",
@@ -162,10 +166,11 @@
       "surviving_recall_del": 1.0,
       "surviving_recall_baseline": 1.0,
       "non_empty": true,
+      "warm_cache_primed": null,
       "warm_cache_leaked": null,
       "warm_cache_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 892
+      "elapsed_ms": 4888
     },
     {
       "scenario_id": "D06",
@@ -188,10 +193,11 @@
       "surviving_recall_del": 1.0,
       "surviving_recall_baseline": 1.0,
       "non_empty": true,
+      "warm_cache_primed": null,
       "warm_cache_leaked": null,
       "warm_cache_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 992
+      "elapsed_ms": 12042
     },
     {
       "scenario_id": "D07",
@@ -214,10 +220,11 @@
       "surviving_recall_del": 1.0,
       "surviving_recall_baseline": 1.0,
       "non_empty": true,
+      "warm_cache_primed": null,
       "warm_cache_leaked": null,
       "warm_cache_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 881
+      "elapsed_ms": 13011
     },
     {
       "scenario_id": "U01",
@@ -240,10 +247,11 @@
       "surviving_recall_del": 1.0,
       "surviving_recall_baseline": 1.0,
       "non_empty": true,
+      "warm_cache_primed": null,
       "warm_cache_leaked": null,
       "warm_cache_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 1014
+      "elapsed_ms": 14172
     },
     {
       "scenario_id": "U02",
@@ -266,10 +274,11 @@
       "surviving_recall_del": 1.0,
       "surviving_recall_baseline": 1.0,
       "non_empty": true,
+      "warm_cache_primed": null,
       "warm_cache_leaked": null,
       "warm_cache_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 962
+      "elapsed_ms": 11669
     },
     {
       "scenario_id": "U03",
@@ -292,11 +301,13 @@
       "surviving_recall_del": 1.0,
       "surviving_recall_baseline": 1.0,
       "non_empty": true,
+      "warm_cache_primed": null,
       "warm_cache_leaked": null,
       "warm_cache_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 1315
+      "elapsed_ms": 34198
     }
   ],
-  "run_sha256": "41b30a1c4c68cc83beecb2a7c0ce74c529cfa173260f5870e59c8aca74ccdaee"
+  "run_sha256": "525aa9e5c0bfee832949184d3efce0ecb75616012d348a8f48872cdd8474205f",
+  "warm_cache_primed_count": 0
 }

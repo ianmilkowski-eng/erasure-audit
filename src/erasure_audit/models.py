@@ -70,6 +70,7 @@ class ScenarioResult:
     surviving_recall_del: float
     surviving_recall_baseline: Optional[float]
     non_empty: bool
+    warm_cache_primed: Optional[bool] = None
     warm_cache_leaked: Optional[bool] = None
     warm_cache_markers: List[str] = field(default_factory=list)
     redacted_snippet: str = ""
@@ -107,6 +108,7 @@ class AuditReport:
     exit_code: int
     scenarios: List[ScenarioResult] = field(default_factory=list)
     run_sha256: Optional[str] = None
+    warm_cache_primed_count: int = 0
 
     @property
     def passed(self) -> bool:

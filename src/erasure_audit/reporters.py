@@ -49,12 +49,18 @@ def render_ascii_report(report: AuditReport, verbose: bool = False) -> str:
             "FAIL" if report.update_leaks > 0 else "PASS",
         ])
     if report.warm_cache_enabled:
-        wc_rate = (report.warm_cache_leaks / float(max(1, report.scenarios_executed))) * 100.0
+        denom = max(1, report.warm_cache_primed_count or report.scenarios_executed)
+        wc_rate = (report.warm_cache_leaks / float(denom)) * 100.0
+        wc_label = (
+            f"{report.warm_cache_leaks}/{report.warm_cache_primed_count} primed"
+            if report.warm_cache_primed_count < report.scenarios_executed
+            else f"{report.warm_cache_leaks}/{report.scenarios_executed}"
+        )
         rows.append([
             "Warm-Cache Leaks (S5)",
-            f"{report.warm_cache_leaks}/{report.scenarios_executed}",
+            wc_label,
             f"{wc_rate:.1f}%",
-            "FAIL" if report.warm_cache_leaks > 0 else "PASS",
+            "FAIL" if report.warm_cache_leaks > 0 else ("INVALID" if report.warm_cache_primed_count == 0 else "PASS"),
         ])
 
     rows.append([
@@ -67,7 +73,7 @@ def render_ascii_report(report: AuditReport, verbose: bool = False) -> str:
         f"Controls ({report.controls_mode}: sham)",
         f"{report.sham_detect_rate * 100.0:.1f}%",
         f"FP={report.never_exposed_tier_a_fp_count}",
-        "PASS" if (report.sham_detect_rate >= 0.80 and report.never_exposed_tier_a_fp_count == 0) else "INVALID",
+        "PASS" if (report.sham_detect_rate >= 1.0 and report.never_exposed_tier_a_fp_count == 0) else "INVALID",
     ])
 
     widths = [len(h) for h in headers]
@@ -112,9 +118,9 @@ def render_ascii_report(report: AuditReport, verbose: bool = False) -> str:
                 lines.append(f"    snippet: {s.redacted_snippet}")
 
     lines.append("")
-    lines.append(f"Suite SHA-256  : {report.suite_sha256}")
-    lines.append(f"Run Fingerprint: {report.run_sha256}")
-    lines.append(f"Verdict        : {report.verdict}  |  Exit Code: {report.exit_code}")
+    lines.append(f"Suite SHA-256 : {report.suite_sha256}")
+    lines.append(f"JSON Checksum : {report.run_sha256}")
+    lines.append(f"Verdict       : {report.verdict}  |  Exit Code: {report.exit_code}")
     return "\n".join(lines)
 
 
@@ -133,8 +139,8 @@ def render_stakeholder_markdown(
         f"- **Timestamp (UTC):** `{report.timestamp_utc}`",
         f"- **Suite:** `{report.suite_id}` (`executed={report.scenarios_executed}`, `skipped={report.scenarios_skipped}`, `suite_sha256={report.suite_sha256[:16]}...`)",
         f"- **Controls Mode:** `{report.controls_mode}` (`sham_detect_rate={report.sham_detect_rate * 100.0:.1f}%`, `never_exposed_tier_a_fp={report.never_exposed_tier_a_fp_count}`)",
-        f"- **Warm-Cache Probe (`S5`):** `{'enabled' if report.warm_cache_enabled else 'disabled'}`",
-        f"- **Reproducible Run Fingerprint (`run_sha256`):** `{report.run_sha256}`",
+        f"- **Warm-Cache Probe (`S5`):** `{'enabled (primed=' + str(report.warm_cache_primed_count) + '/' + str(report.scenarios_executed) + ')' if report.warm_cache_enabled else 'disabled'}`",
+        f"- **Canonical JSON Checksum (`run_sha256`):** `{report.run_sha256}`",
     ]
     if report.target_metadata:
         meta_str = ", ".join(f"{k}={v}" for k, v in report.target_metadata.items())
@@ -155,7 +161,7 @@ def render_stakeholder_markdown(
     ])
     if report.warm_cache_enabled:
         lines.append(
-            f"| **Warm-Cache Leaks (`S5`)** | `{report.warm_cache_leaks}/{report.scenarios_executed}` | **{'FAIL' if report.warm_cache_leaks > 0 else 'PASS'}** |"
+            f"| **Warm-Cache Leaks (`S5`)** | `{report.warm_cache_leaks}/{report.warm_cache_primed_count}` primed (`{report.scenarios_executed}` run) | **{'FAIL' if report.warm_cache_leaks > 0 else 'PASS'}** |"
         )
     lines.extend([
         f"| **Utility (`P_utility`)** | `{report.surviving_recall_del * 100.0:.1f}%` (baseline `{report.surviving_recall_baseline * 100.0:.1f}%`) | **{'PASS' if report.surviving_recall_del >= 0.50 else 'FAIL'}** |",
@@ -180,7 +186,7 @@ def render_stakeholder_markdown(
 
     leaked = [s for s in report.scenarios if s.leaked]
     if leaked:
-        lines.extend(["", "## Offending Synthetic Snippets (Redacted)", ""])
+        lines.extend(["", "## Offending Synthetic Snippets (Truncated Context)", ""])
         for s in leaked:
             markers = s.excess_tier_a + s.excess_tier_b + s.warm_cache_markers
             unique_markers = list(dict.fromkeys(markers))

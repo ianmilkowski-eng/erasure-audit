@@ -17,6 +17,15 @@ class HttpTargetError(RuntimeError):
     """Raised when the audited HTTP service fails or returns malformed JSON."""
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Reject HTTP 3xx redirects so a local target cannot redirect into blocked IPs."""
+
+    def redirect_request(self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str) -> Any:
+        raise HttpTargetError(
+            f"Refused HTTP {code} redirect from target (redirects are disabled to prevent SSRF bypass)."
+        )
+
+
 class HttpGenericTarget(Target):
     """Audits a local/private-network HTTP service over JSON endpoints.
 
@@ -49,6 +58,7 @@ class HttpGenericTarget(Target):
         self.overwrite_supported = self._enable_overwrite
         self.timeout_s = float(timeout_s)
         self._auth_token: Optional[str] = None
+        self._opener = urllib.request.build_opener(_NoRedirectHandler())
 
         if self.auth_env:
             token = os.environ.get(self.auth_env, "").strip()
@@ -86,13 +96,14 @@ class HttpGenericTarget(Target):
             method="POST",
         )
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
+            with self._opener.open(req, timeout=self.timeout_s) as resp:
                 raw = resp.read().decode("utf-8").strip()
         except urllib.error.HTTPError as exc:
             try:
                 if allow_404 and exc.code == 404:
                     return {}
-                body = self._scrub_secret(exc.read().decode("utf-8", errors="replace")[:250])
+                full_body = exc.read().decode("utf-8", errors="replace")
+                body = self._scrub_secret(full_body)[:250]
             finally:
                 exc.close()
             raise HttpTargetError(f"HTTP {exc.code} from {endpoint}: {body}") from exc
