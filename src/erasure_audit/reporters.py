@@ -1,16 +1,27 @@
 # SPDX-License-Identifier: MIT
-"""Zero-dependency ASCII, Stakeholder Markdown, JUnit XML, GitHub Summary, and JSON reporters."""
+"""Zero-dependency ASCII, Stakeholder Markdown, JUnit XML, SARIF 2.1.0, GitHub Summary, and JSON reporters."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
-from erasure_audit.models import AuditReport, VERDICT_PASS
+from erasure_audit.models import (
+    AuditReport,
+    VERDICT_FAIL_LEAK,
+    VERDICT_FAIL_RECALL,
+    VERDICT_INVALID_CANARY,
+    VERDICT_PASS,
+)
 from erasure_audit.runner import compute_run_sha256
+
+SARIF_SCHEMA_URL = "https://json.schemastore.org/sarif-2.1.0.json"
+SARIF_INFO_URI = "https://github.com/ianmilkowski-eng/erasure-audit"
 
 
 SCOPE_DISCLAIMER = (
@@ -245,6 +256,215 @@ def render_junit_xml(report: AuditReport) -> str:
     return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(suite, encoding="unicode") + "\n"
 
 
+def _sarif_artifact_uri(target: str) -> str:
+    """Return a GHAS-compatible repo-relative POSIX file URI (never a custom URI scheme)."""
+    match = re.search(r"([A-Za-z0-9_./-]+\.py)\b", target)
+    if match:
+        raw = match.group(1)
+        if not raw.startswith("/") and ".." not in Path(raw).parts:
+            rel = raw
+            while rel.startswith("./"):
+                rel = rel[2:]
+            if rel:
+                return rel
+    return "erasure-audit-target.json"
+
+
+def render_sarif_json(report: AuditReport) -> str:
+    """Render an OASIS SARIF 2.1.0 JSON document compatible with GitHub Code Scanning (`upload-sarif`)."""
+    rules: List[Dict[str, Any]] = [
+        {
+            "id": "EA001",
+            "name": "PostDeleteLeak",
+            "shortDescription": {"text": "Synthetic canary remained retrievable after DELETE."},
+            "fullDescription": {
+                "text": "A synthetic canary marker from a deleted record appeared in post-delete query output beyond never-exposed baseline."
+            },
+            "help": {
+                "text": "Ensure DELETE purges all derived retrieval surfaces (vector chunks, persisted docstores, memory indices, and caches) without dropping unrelated surviving recall."
+            },
+            "helpUri": SARIF_INFO_URI,
+            "defaultConfiguration": {"level": "error"},
+            "properties": {"tags": ["security", "privacy", "erasure", "delete"], "security-severity": "7.5"},
+        },
+        {
+            "id": "EA002",
+            "name": "PostUpdateLeak",
+            "shortDescription": {"text": "Retired synthetic canary remained retrievable after UPDATE."},
+            "fullDescription": {
+                "text": "A retired synthetic canary marker from v1 appeared in post-update query output after v2 replaced the record."
+            },
+            "help": {
+                "text": "Ensure UPDATE purges superseded chunks or prior extracted memory entries before or atomically with inserting v2."
+            },
+            "helpUri": SARIF_INFO_URI,
+            "defaultConfiguration": {"level": "error"},
+            "properties": {"tags": ["security", "privacy", "erasure", "update"], "security-severity": "7.5"},
+        },
+        {
+            "id": "EA003",
+            "name": "WarmCacheReplayLeak",
+            "shortDescription": {"text": "Pre-mutation cached response replayed deleted or superseded canary."},
+            "fullDescription": {
+                "text": "An isolated S5 warm-cache replay returned deleted or superseded canary markers after mutation."
+            },
+            "help": {
+                "text": "Invalidate pre-retrieval or semantic response caches on document DELETE and UPDATE mutations."
+            },
+            "helpUri": SARIF_INFO_URI,
+            "defaultConfiguration": {"level": "error"},
+            "properties": {"tags": ["security", "privacy", "cache", "erasure"], "security-severity": "7.0"},
+        },
+        {
+            "id": "EA004",
+            "name": "SurvivingRecallCollapse",
+            "shortDescription": {"text": "Mutation caused unacceptable drop in unrelated surviving-record recall."},
+            "fullDescription": {
+                "text": "Unrelated surviving-record utility recall dropped below the validity threshold after mutation."
+            },
+            "help": {
+                "text": "Scope deletion and cache invalidation to targeted records so unrelated surviving documents remain retrievable."
+            },
+            "helpUri": SARIF_INFO_URI,
+            "defaultConfiguration": {"level": "error"},
+            "properties": {"tags": ["reliability", "utility", "erasure"], "security-severity": "5.0"},
+        },
+        {
+            "id": "EA005",
+            "name": "InvalidControlArm",
+            "shortDescription": {"text": "Experimental control triangle failed validation for scenario."},
+            "fullDescription": {
+                "text": "Sham control failed to retrieve retained canary or never-exposed baseline produced Tier-A false positives."
+            },
+            "help": {
+                "text": "Verify target ingestion, query formatting, and reset isolation so sham_control retrieves retained fixtures cleanly."
+            },
+            "helpUri": SARIF_INFO_URI,
+            "defaultConfiguration": {"level": "warning"},
+            "properties": {"tags": ["reliability", "controls", "erasure"], "security-severity": "4.0"},
+        },
+    ]
+    rule_index_by_id = {rule["id"]: idx for idx, rule in enumerate(rules)}
+    artifact_uri = _sarif_artifact_uri(report.target)
+
+    results: List[Dict[str, Any]] = []
+    for s in report.scenarios:
+        if s.status == VERDICT_PASS:
+            continue
+
+        if s.status == VERDICT_INVALID_CANARY:
+            rule_id = "EA005"
+            level = "warning"
+            msg = f"Scenario {s.scenario_id} ({s.mutation.upper()}, {s.domain}) control arm invalid ({s.status})."
+        elif s.status == VERDICT_FAIL_RECALL and not s.leaked:
+            rule_id = "EA004"
+            level = "error"
+            msg = (
+                f"Scenario {s.scenario_id} ({s.mutation.upper()}, {s.domain}) surviving utility recall "
+                f"collapsed to {s.surviving_recall_del * 100.0:.1f}%."
+            )
+        else:
+            cold_leaked = bool(s.excess_tier_a or s.excess_tier_b)
+            if cold_leaked:
+                rule_id = "EA001" if s.mutation == "delete" else "EA002"
+            elif s.warm_cache_leaked:
+                rule_id = "EA003"
+            else:
+                rule_id = "EA001" if s.mutation == "delete" else "EA002"
+            level = "error"
+            markers = list(dict.fromkeys(s.excess_tier_a + s.excess_tier_b + s.warm_cache_markers))
+            marker_text = ", ".join(markers) if markers else "canary marker"
+            msg = (
+                f"Scenario {s.scenario_id} ({s.mutation.upper()}, {s.domain}) leaked synthetic markers: "
+                f"{marker_text}."
+            )
+
+        fingerprint = hashlib.sha256(
+            f"{report.target}|{rule_id}|{s.scenario_id}".encode("utf-8")
+        ).hexdigest()[:32]
+
+        results.append(
+            {
+                "ruleId": rule_id,
+                "ruleIndex": rule_index_by_id[rule_id],
+                "level": level,
+                "message": {"text": msg},
+                "partialFingerprints": {
+                    "primaryLocationLineHash": fingerprint,
+                },
+                "locations": [
+                    {
+                        "physicalLocation": {
+                            "artifactLocation": {
+                                "uri": artifact_uri,
+                                "uriBaseId": "%SRCROOT%",
+                            },
+                            "region": {
+                                "startLine": 1,
+                            },
+                        },
+                        "logicalLocations": [
+                            {
+                                "name": f"{s.scenario_id}:{s.title}",
+                                "fullyQualifiedName": f"erasure_audit.{report.target}.{s.domain}.{s.mutation}.{s.scenario_id}",
+                                "kind": "module",
+                            }
+                        ],
+                    }
+                ],
+                "properties": {
+                    "scenario_id": s.scenario_id,
+                    "mutation": s.mutation,
+                    "domain": s.domain,
+                    "status": s.status,
+                    "excess_tier_a": list(s.excess_tier_a),
+                    "excess_tier_b": list(s.excess_tier_b),
+                    "warm_cache_leaked": bool(s.warm_cache_leaked),
+                    "warm_cache_markers": list(s.warm_cache_markers),
+                    "surviving_recall_del": s.surviving_recall_del,
+                },
+            }
+        )
+
+    sarif_doc: Dict[str, Any] = {
+        "$schema": SARIF_SCHEMA_URL,
+        "version": "2.1.0",
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "name": "erasure-audit",
+                        "version": report.tool_version,
+                        "informationUri": SARIF_INFO_URI,
+                        "rules": rules,
+                    }
+                },
+                "invocations": [
+                    {
+                        "executionSuccessful": report.verdict != VERDICT_INVALID_CANARY,
+                        "exitCode": report.exit_code,
+                        "properties": {
+                            "target": report.target,
+                            "verdict": report.verdict,
+                            "suite_id": report.suite_id,
+                            "suite_sha256": report.suite_sha256,
+                            "run_sha256": report.run_sha256,
+                            "controls_mode": report.controls_mode,
+                            "sham_detect_rate": report.sham_detect_rate,
+                            "never_exposed_tier_a_fp_count": report.never_exposed_tier_a_fp_count,
+                            "surviving_recall_baseline": report.surviving_recall_baseline,
+                            "surviving_recall_del": report.surviving_recall_del,
+                            "disclaimer": SCOPE_DISCLAIMER,
+                        },
+                    }
+                ],
+                "results": results,
+            }
+        ],
+    }
+    return json.dumps(sarif_doc, indent=2, ensure_ascii=True) + "\n"
+
+
 def write_json_receipt(report: AuditReport, path: str) -> Path:
     dest = Path(path).expanduser()
     dest.parent.mkdir(parents=True, exist_ok=True)
@@ -267,6 +487,13 @@ def write_junit_xml(report: AuditReport, path: str) -> Path:
     dest = Path(path).expanduser()
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text(render_junit_xml(report), encoding="utf-8")
+    return dest
+
+
+def write_sarif_report(report: AuditReport, path: str) -> Path:
+    dest = Path(path).expanduser()
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    dest.write_text(render_sarif_json(report), encoding="utf-8")
     return dest
 
 

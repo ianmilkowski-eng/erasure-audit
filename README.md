@@ -11,7 +11,8 @@ When a user deletes a record or revises a document to strip a retired secret or 
 
 - **Pure stdlib core:** `dependencies = []`, Python `3.9`–`3.14`, zero external packages required.
 - **10 synthetic 0-PII scenarios:** 7 `DELETE` (`D01`–`D07`) + 3 `UPDATE` chunk-shrink (`U01`–`U03`), automatically linted for blind-probe token disjointness, lexical anchor overlap, and `>=75%` tail-chunk placement.
-- **CI-ready outputs:** Terminal scorecard, Stakeholder Markdown report, JUnit XML (`--junit`), GitHub Step Summary (`--github-summary`), canonical JSON checksums (`verify-run`), and Before/After regression diffs (`diff --fail-on-regression`).
+- **CI-ready outputs:** Terminal scorecard, Stakeholder Markdown report, JUnit XML (`--junit`), SARIF 2.1.0 (`--sarif`), GitHub Step Summary (`--github-summary`), canonical JSON checksums (`verify-run`), and Before/After regression diffs (`diff --fail-on-regression`).
+- **Evaluated baselines:** See [`BASELINES.md`](./BASELINES.md) for verified before/after stack receipts and instructions for submitting reproducible community/maintainer baselines.
 
 ---
 

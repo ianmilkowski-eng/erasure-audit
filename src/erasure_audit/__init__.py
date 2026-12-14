@@ -15,6 +15,7 @@ from erasure_audit.models import (
     VERDICT_INVALID_CANARY,
     VERDICT_PASS,
 )
+from erasure_audit.reporters import render_sarif_json, write_sarif_report
 from erasure_audit.runner import TOOL_VERSION as __version__, audit, run_audit
 from erasure_audit.target import FunctionTarget, Target
 
@@ -34,5 +35,7 @@ __all__ = [
     "__version__",
     "audit",
     "diff_receipts",
+    "render_sarif_json",
     "run_audit",
+    "write_sarif_report",
 ]

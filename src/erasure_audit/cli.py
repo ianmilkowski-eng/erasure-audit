@@ -18,6 +18,7 @@ from erasure_audit.reporters import (
     write_json_receipt,
     write_junit_xml,
     write_markdown_report,
+    write_sarif_report,
 )
 from erasure_audit.runner import TOOL_VERSION, run_audit
 from erasure_audit.scenarios import ScenarioValidationError
@@ -74,6 +75,7 @@ def _build_parser() -> argparse.ArgumentParser:
     run_p.add_argument("--out", default=None, help="Write Stakeholder Markdown Audit Report to this path.")
     run_p.add_argument("--json", dest="json_out", default=None, help="Write JSON run artifact to this path.")
     run_p.add_argument("--junit", default=None, help="Write JUnit XML report to this path.")
+    run_p.add_argument("--sarif", default=None, help="Write SARIF 2.1.0 JSON report to this path (for GitHub Code Scanning / GRC tools).")
     run_p.add_argument(
         "--github-summary",
         action="store_true",
@@ -167,6 +169,9 @@ def _cmd_run(args: argparse.Namespace, raw_argv: Optional[List[str]]) -> int:
     if args.junit:
         junit_p = write_junit_xml(report, args.junit)
         print(f"Wrote JUnit XML report           : {junit_p}")
+    if args.sarif:
+        sarif_p = write_sarif_report(report, args.sarif)
+        print(f"Wrote SARIF 2.1.0 report         : {sarif_p}")
     if args.github_summary:
         gh_p = append_github_summary(report)
         if gh_p is not None:

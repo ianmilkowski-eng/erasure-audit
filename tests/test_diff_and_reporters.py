@@ -13,12 +13,16 @@ from erasure_audit import VERDICT_FAIL_LEAK, VERDICT_PASS, audit, diff_receipts
 from erasure_audit.cli import main as cli_main
 from erasure_audit.diff import render_diff_markdown
 from erasure_audit.reporters import (
+    SARIF_SCHEMA_URL,
     SCOPE_DISCLAIMER,
+    _sarif_artifact_uri,
     render_ascii_report,
     render_junit_xml,
+    render_sarif_json,
     render_stakeholder_markdown,
     verify_run_file,
     write_json_receipt,
+    write_sarif_report,
 )
 from erasure_audit.selftest_sqlite import SqliteFts5SelfTestTarget
 
@@ -104,6 +108,61 @@ class TestDiffAndReporters(unittest.TestCase):
 
             rc_reg = cli_main(["diff", str(p_after), str(p_before), "--fail-on-regression"])
             self.assertEqual(rc_reg, 1)
+
+    def test_sarif_210_reporter_and_cli_flag(self) -> None:
+        self.assertEqual(
+            _sarif_artifact_uri("python:./examples/llamaindex_docstore_audit.py:Target"),
+            "examples/llamaindex_docstore_audit.py",
+        )
+        self.assertEqual(_sarif_artifact_uri("python:../escape.py:Cls"), "erasure-audit-target.json")
+        self.assertEqual(_sarif_artifact_uri("python:/abs/path.py:Cls"), "erasure-audit-target.json")
+        self.assertEqual(_sarif_artifact_uri("http://127.0.0.1:8080"), "erasure-audit-target.json")
+
+        leaky = audit(lambda: SqliteFts5SelfTestTarget(with_triggers=False))
+        clean = audit(lambda: SqliteFts5SelfTestTarget(with_triggers=True))
+
+        leaky_sarif = json.loads(render_sarif_json(leaky))
+        self.assertEqual(leaky_sarif["$schema"], SARIF_SCHEMA_URL)
+        self.assertEqual(leaky_sarif["version"], "2.1.0")
+        self.assertEqual(len(leaky_sarif["runs"]), 1)
+        run_obj = leaky_sarif["runs"][0]
+        self.assertEqual(run_obj["tool"]["driver"]["name"], "erasure-audit")
+        self.assertEqual(len(run_obj["results"]), 10)
+        rule_ids = {r["ruleId"] for r in run_obj["results"]}
+        self.assertEqual(rule_ids, {"EA001", "EA002"})
+        for r in run_obj["results"]:
+            self.assertIn("ruleIndex", r)
+            self.assertIn("primaryLocationLineHash", r["partialFingerprints"])
+            phys = r["locations"][0]["physicalLocation"]
+            self.assertNotIn("://", phys["artifactLocation"]["uri"])
+            self.assertEqual(phys["artifactLocation"]["uriBaseId"], "%SRCROOT%")
+            self.assertEqual(phys["region"]["startLine"], 1)
+        self.assertIn(SCOPE_DISCLAIMER, run_obj["invocations"][0]["properties"]["disclaimer"])
+
+        clean_sarif = json.loads(render_sarif_json(clean))
+        self.assertEqual(clean_sarif["runs"][0]["results"], [])
+        self.assertTrue(clean_sarif["runs"][0]["invocations"][0]["executionSuccessful"])
+
+        with tempfile.TemporaryDirectory() as td:
+            out_sarif = Path(td) / "clean.sarif"
+            write_sarif_report(clean, str(out_sarif))
+            self.assertEqual(json.loads(out_sarif.read_text(encoding="utf-8"))["version"], "2.1.0")
+
+            cli_sarif = Path(td) / "cli.sarif"
+            rc = cli_main([
+                "run",
+                "--target",
+                "python:erasure_audit.selftest_sqlite:SqliteFts5SelfTestTarget",
+                "--sarif",
+                str(cli_sarif),
+                "--limit",
+                "2",
+            ])
+            self.assertEqual(rc, 0)
+            parsed = json.loads(cli_sarif.read_text(encoding="utf-8"))
+            self.assertEqual(parsed["version"], "2.1.0")
+            self.assertEqual(parsed["runs"][0]["results"], [])
+            self.assertEqual(parsed["runs"][0]["invocations"][0]["properties"]["verdict"], VERDICT_PASS)
 
 
 if __name__ == "__main__":
