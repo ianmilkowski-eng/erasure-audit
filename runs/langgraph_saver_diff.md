@@ -1,7 +1,7 @@
 # erasure-audit Before vs. After Diff
 
-- **Before Target:** `langgraph-sqlite-saver-default` (`FAIL: STORAGE RESIDUE`, `run_sha256=2d11289f8611075a...`)
-- **After Target:** `langgraph-sqlite-saver-secure` (`PASS`, `run_sha256=7b8b411b4584851c...`)
+- **Before Target:** `langgraph-sqlite-saver-default` (`FAIL: STORAGE RESIDUE`, `run_sha256=288cc2784f023c8a...`)
+- **After Target:** `langgraph-sqlite-saver-secure` (`PASS`, `run_sha256=7f25f14da645234e...`)
 
 | Metric | Before | After | Delta |
 | :--- | :---: | :---: | :---: |

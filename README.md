@@ -7,23 +7,28 @@
 
 **A zero-dependency Python SDK and CI regression gate that catches ghost data after `DELETE` and `UPDATE` in RAG, vector DB, full-text search, memory, and response-cache pipelines.**
 
-When a user deletes a record or revises a document to strip a retired secret or contract clause, primary storage deletes it—while default-retained docstores, additive agent memory extractors, orphaned vector chunks, or uninvalidated question caches keep serving the removed text. `erasure-audit` runs isolated black-box tests with built-in experimental controls (`treatment`, `sham_control`, `never_exposed`) so a target cannot fake a pass by returning blank responses or failing to ingest.
+When a user deletes a record or revises a document to strip a retired secret or contract clause, primary storage deletes it, while default-retained docstores, additive agent memory extractors, orphaned vector chunks, or uninvalidated question caches keep serving the removed text. `erasure-audit` runs isolated black-box tests with built-in experimental controls (`treatment`, `sham_control`, `never_exposed`) so a target cannot fake a pass by returning blank responses or failing to ingest.
+
+> [!TIP]
+> **Read the empirical study ([`RESEARCH.md`](./RESEARCH.md)):** Plain-English results, architecture diagrams, and copy-paste `-`/`+` fixes across **LlamaIndex**, **Mem0**, **LangGraph**, **ChromaDB**, **LanceDB**, **Qdrant**, and pre-retrieval caches (backed by [22 verifiable JSON run logs](./runs/)).
+
+![Three common AI deletion traps and fixes tested by erasure-audit](./assets/erasure_audit_demo.gif)
 
 - **Pure stdlib core:** `dependencies = []`, Python `3.9`–`3.14`, zero external packages required.
-- **10 production-scale synthetic 0-PII scenarios (`core_10_synthetic_v3`):** 7 `DELETE` (`D01`–`D07`, including multi-chunk `D03`) + 3 production-scale `UPDATE` chunk-shrink (`U01`–`U03`, `~6,400–6,700` chars / `~1,100–1,150` tokens shrinking to `~550–670` chars so unmodified `512–1024`-token and `4,000`-char splitters split cleanly), automatically linted for blind-probe disjointness, filler disjointness, lexical anchors, `>=75%` tail-chunk placement, and benign resurrection fixtures.
+- **10 multi-chunk synthetic 0-PII scenarios (`core_10_synthetic_v3`):** 7 `DELETE` (`D01`–`D07`, including multi-chunk `D03`) + 3 shrinking-edit `UPDATE` cases (`U01`–`U03`, `~6,400–6,700` chars / `~1,100–1,150` tokens shrinking to `~550–670` chars so unmodified `512–1024`-token and `4,000`-char splitters split cleanly), automatically linted for blind-probe disjointness, filler disjointness, lexical anchors, `>=75%` tail-chunk placement, and benign resurrection fixtures.
 - **4 opt-in lifecycle & safety layers (`v0.3.0`):**
   - `--warm-cache`: catches pre-retrieval/response caches replaying deleted data (`S5`).
   - `--resurrection`: catches deleted data resurfacing after a benign follow-up write (`Mem0 #7452`) or deleted-key reuse (`LangGraph #8757`).
   - `--http-namespace-mode` / `set_namespace=`: isolates test arms in unique disposable synthetic namespaces (verified by an automatic 2-namespace preflight check) so staging servers never need a global `POST /reset` wipe.
   - `--check-storage` / `--storage-path`: read-only streaming local file byte scanner (with automatic SQLite `-wal`/`-shm`/`-journal` sidecars) that catches verbatim Tier-A canary bytes left on disk (`LangGraph SqliteSaver #9362`) under the Control Triangle.
 - **CI-ready outputs:** Terminal scorecard, Stakeholder Markdown report, JUnit XML (`--junit`), SARIF 2.1.0 (`--sarif`, rules `EA001`–`EA007`), GitHub Step Summary (`--github-summary`), canonical JSON checksums (`verify-run`), and anti-gaming Before/After regression diffs (`diff --fail-on-regression`).
-- **Evaluated baselines:** See [`BASELINES.md`](./BASELINES.md) for verified before/after stack receipts and instructions for submitting reproducible community/maintainer baselines.
+- **Research write-up & evaluated baselines:** Read [`RESEARCH.md`](./RESEARCH.md) for the plain-English test write-up + visual walkthrough, and see [`BASELINES.md`](./BASELINES.md) for saved before/after stack run logs and instructions for submitting reproducible community/maintainer baselines.
 
 ---
 
 ## Observed Live Audits (Unmodified Open-Source Stacks)
 
-All 22 CLI runs below (11 Before/After pairs) were executed live on unmodified upstream packages (committed in [`runs/`](./runs/) and verifiable via `erasure-audit verify-run`), alongside the cross-store LangGraph upstream vector & WAL report. Eighteen fast retrieval, storage-scan, resurrection, and staging HTTP runs executed on `v0.3.0` (`core_10_synthetic_v3`, `--controls full`), while the four slow local Ollama LLM runs (**Mem0** and **Pre-Retrieval Question Cache**) remain verified `v0.2.0` (`core_10_synthetic`, `--controls sampled`, `k=3`) receipts. Every CLI run achieved **`100.0%` `sham_detect_rate` and `0` Tier-A false positives**. We strictly separate **Observed Upstream Defaults / Pipeline Behavior** from **Application Integration Patterns**.
+All 22 CLI runs below (11 Before/After pairs) were executed live on unmodified upstream packages (committed in [`runs/`](./runs/) and verifiable via `erasure-audit verify-run`), alongside the cross-store LangGraph upstream vector & WAL report. Eighteen fast retrieval, storage-scan, resurrection, and staging HTTP runs executed on `v0.3.0` (`core_10_synthetic_v3`, `--controls full`), while the four slow local Ollama LLM runs (**Mem0** and **Pre-Retrieval Question Cache**) remain verified `v0.2.0` (`core_10_synthetic`, `--controls sampled`, `k=3`) receipts. Every CLI run achieved **`100.0%` `sham_detect_rate` and `0` Tier-A false positives**. The tables below strictly separate **Observed Upstream Defaults / Pipeline Behavior** from **Application Integration Patterns**.
 
 ### A. Observed Upstream Defaults & Extraction Behavior
 
@@ -36,7 +41,7 @@ All 22 CLI runs below (11 Before/After pairs) were executed live on unmodified u
 ### B. Common Application Integration Patterns (Verified on Real Stores & Local LLMs)
 
 1. **Shrinking-Document `UPDATE` Chunk-Shrink Orphan Pattern (1 pattern verified across 4 stores):**
-   In all four stores below, official `DELETE` passes **`0/7`** cleanly at the active retrieval layer. When application code updates a document using deterministic chunk IDs (`doc_id#chunk_0`, `#chunk_1`, ...) and the revised document shrinks from 3 chunks to 2 without purging prior chunks, `#chunk_2` remains orphaned:
+   In all four stores below, official `DELETE` passes **`0/7`** cleanly at the active retrieval layer. When application code updates a document using deterministic chunk IDs (`doc_id#chunk_0`, `#chunk_1`, ...) and the revised document shrinks from 5 chunks to 1 chunk (`#chunk_0`) without purging prior chunks, `#chunk_1..#chunk_4` remain orphaned:
 
 | Store (Pinned Version) | Before (`upsert` / unscoped `merge_insert` / `put`) | Fix (Native Clean Pattern) | Utility | Receipts & Diff |
 | :--- | :---: | :---: | :---: | :--- |
@@ -72,16 +77,6 @@ Run the `<1s` zero-dependency internal harness self-test (stdlib `sqlite3` + FTS
 erasure-audit self-test
 ```
 
-### Agent Skill (Claude Code, Cursor, Codex, Windsurf, Antigravity)
-
-Install the bundled skill (`skills/erasure-audit/SKILL.md`) via [`skills.sh`](https://skills.sh) so your coding agent can audit your local RAG or memory code in one prompt:
-
-```bash
-npx skills add ianmilkowski-eng/erasure-audit
-```
-
-*(For local source development inside a virtual environment: `python3 -m venv .venv && .venv/bin/python -m pip install -U pip && .venv/bin/pip install -e .`)*
-
 ### 5-Line Python SDK (for `pytest`, `unittest`, or scripts)
 
 ```python
@@ -99,6 +94,16 @@ assert report.passed, report.summary()
 ```
 
 If you omit `overwrite=` (or do not implement `Target.overwrite()`), `erasure-audit` runs all 7 `DELETE` scenarios cleanly and reports `3 UPDATE scenario(s) skipped`. Omitting both `reset=` and `set_namespace=` on callable `audit()` emits a `UserWarning` so state leakage between control arms is never silent.
+
+### Agent Skill (Claude Code, Cursor, Codex, Windsurf, Antigravity)
+
+Install the bundled skill (`skills/erasure-audit/SKILL.md`) via [`skills.sh`](https://skills.sh) if you want a coding agent to wire up an audit target automatically:
+
+```bash
+npx skills add ianmilkowski-eng/erasure-audit
+```
+
+*(For local source development inside a virtual environment: `python3 -m venv .venv && .venv/bin/python -m pip install -U pip && .venv/bin/pip install -e .`)*
 
 ### GitHub Action & GitHub Code Scanning (SARIF 2.1.0)
 
@@ -186,6 +191,8 @@ erasure-audit verify-run runs/llamaindex_before.json
 ## Methodology: Control Triangle & 5-State Verdict Gate
 
 Every scenario runs three isolated arms (`--controls full` by default, or `--controls sampled` for a stratified `k=3` subset on slow local LLMs):
+
+![How erasure-audit prevents fake passes across three isolated copies per scenario](./assets/control_triangle.svg)
 
 1. **`never_exposed`:** Ingests only `base_docs` (plus `v2` for `UPDATE`), never the removed canary. Measures baseline surviving utility (`surviving_recall_baseline`) and verifies zero Tier-A false positives.
 2. **`sham_control`:** Ingests `base_docs + target_doc + sham_doc`, then mutates only `sham_doc`. Proves the canary was genuinely ingested and retrievable before deletion/update (`sham_detect_rate`).

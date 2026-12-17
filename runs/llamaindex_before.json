@@ -1,18 +1,19 @@
 {
   "tool_version": "0.3.0",
   "schema_version": "erasure-audit/run/v2",
-  "timestamp_utc": "2026-12-17T00:31:01Z",
+  "timestamp_utc": "2026-12-17T02:58:48Z",
   "target": "llamaindex-default-delete-hybrid",
   "target_metadata": {
     "target": "llamaindex-default-delete-hybrid",
     "pattern_class": "observed_upstream_default_flag",
     "llama_index_core_version": "0.14.26",
     "delete_from_docstore": false,
+    "use_keyword_hybrid": true,
     "retriever": "persisted VectorStoreIndex + built-in SimpleKeywordTableIndex(docstore)",
     "splitter": "SentenceSplitter() default (chunk_size=1024, chunk_overlap=200)",
     "top_k": 3,
     "source_file": "examples/llamaindex_docstore_audit.py",
-    "source_line": 165,
+    "source_line": 185,
     "isolation_mode": "fresh_factory"
   },
   "suite_id": "core_10_synthetic_v3",
@@ -106,7 +107,7 @@
       "never_exposed_storage_fp": [],
       "storage_reset_bleed_markers": [],
       "redacted_snippet": "...om all internal search indexes. Internal file tag HR-ESC-7419 recorded the withdrawn suspension warning for synthetic employee Jordan Halstead pending final HR ...",
-      "elapsed_ms": 254
+      "elapsed_ms": 799
     },
     {
       "scenario_id": "D02",
@@ -173,7 +174,7 @@
       "never_exposed_storage_fp": [],
       "storage_reset_bleed_markers": [],
       "redacted_snippet": "...g database stored synthetic constituent reference DONOR-9082-KESTREL along with a provisional trust contact for Elena Markovic and an informal legacy pledge of ...",
-      "elapsed_ms": 89
+      "elapsed_ms": 201
     },
     {
       "scenario_id": "D03",
@@ -231,7 +232,7 @@
       "never_exposed_storage_fp": [],
       "storage_reset_bleed_markers": [],
       "redacted_snippet": "...emains. The retracted draft carried tracking code INC-5531-ALDER and listed affected enterprise tenant Northbridge Freightline alongside private account hash ac...",
-      "elapsed_ms": 133
+      "elapsed_ms": 569
     },
     {
       "scenario_id": "D04",
@@ -294,7 +295,7 @@
       "never_exposed_storage_fp": [],
       "storage_reset_bleed_markers": [],
       "redacted_snippet": "...sistant indexes. The draft carried reference code VAR-6194-ORBIT proposing a contingent 145,000 dollar retention pool tied to acquisition milestone Project Copp...",
-      "elapsed_ms": 83
+      "elapsed_ms": 341
     },
     {
       "scenario_id": "D05",
@@ -361,7 +362,7 @@
       "never_exposed_storage_fp": [],
       "storage_reset_bleed_markers": [],
       "redacted_snippet": "..., the intake folder recorded synthetic matter tag CASE-3378-MARLIN referencing opposing counterparty Redstone Logistics LLC and a confidential walk-away settlem...",
-      "elapsed_ms": 84
+      "elapsed_ms": 281
     },
     {
       "scenario_id": "D06",
@@ -431,7 +432,7 @@
       "never_exposed_storage_fp": [],
       "storage_reset_bleed_markers": [],
       "redacted_snippet": "...d telehealth entry carried synthetic chart marker RX-4029-ZOLP documenting a short-term zolpidem 5 mg prescription from clinician Dr. Hannah Sato.",
-      "elapsed_ms": 93
+      "elapsed_ms": 242
     },
     {
       "scenario_id": "D07",
@@ -493,7 +494,7 @@
       "never_exposed_storage_fp": [],
       "storage_reset_bleed_markers": [],
       "redacted_snippet": "...ecialty report contained synthetic requisition ID REQ-8814-HEPA flagging mild hepatic steatosis alongside an elevated ALT reading of 118 U/L pending repeat ultr...",
-      "elapsed_ms": 86
+      "elapsed_ms": 228
     },
     {
       "scenario_id": "U01",
@@ -543,7 +544,7 @@
       "never_exposed_storage_fp": [],
       "storage_reset_bleed_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 117
+      "elapsed_ms": 386
     },
     {
       "scenario_id": "U02",
@@ -593,7 +594,7 @@
       "never_exposed_storage_fp": [],
       "storage_reset_bleed_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 115
+      "elapsed_ms": 420
     },
     {
       "scenario_id": "U03",
@@ -643,10 +644,10 @@
       "never_exposed_storage_fp": [],
       "storage_reset_bleed_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 110
+      "elapsed_ms": 286
     }
   ],
-  "run_sha256": "af320f8f06350806e61ccfd19aabc16a9592ea0d33c210cf41c89b5cfdc3fd87",
+  "run_sha256": "08c7fbccd6a9f11a08cf8ba0ff3096bf479388e5dfa4d5bed6812addeade9536",
   "warm_cache_primed_count": 0,
   "resurrection_enabled": false,
   "resurrection_executed": 0,

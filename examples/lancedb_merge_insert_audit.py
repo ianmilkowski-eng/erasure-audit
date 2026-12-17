@@ -4,7 +4,7 @@
 Demonstrates an Integration Footgun Pattern using unmodified `lancedb==0.42.1`:
 - Official `table.delete("doc_id = '...'")` passes `0/7` DELETE scenarios cleanly.
 - Standard upsert via `table.merge_insert("chunk_id").when_matched_update_all().when_not_matched_insert_all()`
-  updates chunks `#0` and `#1` on a shrinking document update, leaving `#2` orphaned (`3/3` leaks).
+  updates chunk `#0` on a shrinking document update (5 -> 1 chunks), leaving tail chunks `#1..#4` orphaned (`3/3` leaks).
 - Adding LanceDB's built-in scoped clause `.when_not_matched_by_source_delete(f"doc_id = '{doc_id}'")`
   removes orphaned chunks atomically during the same `merge_insert` (`0/3` leaks).
 

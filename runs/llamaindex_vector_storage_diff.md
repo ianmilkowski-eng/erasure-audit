@@ -1,7 +1,7 @@
 # erasure-audit Before vs. After Diff
 
-- **Before Target:** `llamaindex-vector-only-default-delete` (`FAIL: STORAGE RESIDUE`, `run_sha256=9c68e4c052429648...`)
-- **After Target:** `llamaindex-vector-only-explicit-docstore-delete` (`PASS`, `run_sha256=b81956bd2dd1634e...`)
+- **Before Target:** `llamaindex-vector-only-default-delete` (`FAIL: STORAGE RESIDUE`, `run_sha256=2bc29d7a94adeb29...`)
+- **After Target:** `llamaindex-vector-only-explicit-docstore-delete` (`PASS`, `run_sha256=997e6ab938661624...`)
 
 | Metric | Before | After | Delta |
 | :--- | :---: | :---: | :---: |

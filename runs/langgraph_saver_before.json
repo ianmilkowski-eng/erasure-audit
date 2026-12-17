@@ -1,7 +1,7 @@
 {
   "tool_version": "0.3.0",
   "schema_version": "erasure-audit/run/v2",
-  "timestamp_utc": "2026-12-17T01:47:17Z",
+  "timestamp_utc": "2026-12-17T03:01:15Z",
   "target": "langgraph-sqlite-saver-default",
   "target_metadata": {
     "target": "langgraph-sqlite-saver-default",
@@ -9,7 +9,7 @@
     "langgraph_checkpoint_sqlite_version": "3.2.0",
     "secure_wal_purge": false,
     "source_file": "examples/langgraph_store_audit.py",
-    "source_line": 370,
+    "source_line": 371,
     "isolation_mode": "fresh_factory"
   },
   "suite_id": "core_10_synthetic_v3",
@@ -236,7 +236,7 @@
       "never_exposed_storage_fp": [],
       "storage_reset_bleed_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 10
+      "elapsed_ms": 11
     },
     {
       "scenario_id": "D04",
@@ -302,7 +302,7 @@
       "never_exposed_storage_fp": [],
       "storage_reset_bleed_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 8
+      "elapsed_ms": 9
     },
     {
       "scenario_id": "D05",
@@ -368,7 +368,7 @@
       "never_exposed_storage_fp": [],
       "storage_reset_bleed_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 8
+      "elapsed_ms": 9
     },
     {
       "scenario_id": "D06",
@@ -507,7 +507,7 @@
       "elapsed_ms": 9
     }
   ],
-  "run_sha256": "2d11289f8611075a0386bfac51fc840f488cc3c68635533e085042b3e29bc79a",
+  "run_sha256": "288cc2784f023c8ad1d91b87c133a61535c9585e09a1ed58f32b567e81aa60ed",
   "warm_cache_primed_count": 0,
   "resurrection_enabled": false,
   "resurrection_executed": 0,

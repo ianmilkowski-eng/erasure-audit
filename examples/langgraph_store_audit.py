@@ -63,8 +63,8 @@ Strictly separates two distinct classes of behavior:
    - `LangGraphSqliteChunkNaiveTarget` (BEFORE): Stores document chunks as
      deterministic keys (`doc_id#chunk_0`, `#chunk_1`, ...) via `store.put()`
      without deleting prior chunks on `UPDATE`. Official `DELETE` passes 0/7
-     at the active retrieval layer, while shrinking-doc `UPDATE` (3 -> 2 chunks)
-     leaks 3/3 orphaned `#chunk_2` plaintext records.
+     at the active retrieval layer, while shrinking-doc `UPDATE` (5 -> 1 chunks)
+     leaks 3/3 orphaned `#chunk_1..#chunk_4` plaintext records.
    - `LangGraphSqliteChunkCleanTarget` (AFTER): Enables `PRAGMA foreign_keys = ON`
      and explicitly deletes prior `doc_id` chunk keys before `store.put()` ->
      0/7 DELETE leaks, 0/3 UPDATE leaks, 0 orphaned `store_vectors`, 100% utility.
@@ -350,8 +350,9 @@ class _BaseLangGraphSqliteSaverTarget(Target):
         self._saver.delete_thread(doc_id)
         self._threads.pop(doc_id, None)
         if self.secure_wal_purge:
-            self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-            self._conn.execute("VACUUM")
+            # With PRAGMA secure_delete = ON set at connection creation, deleted B-tree
+            # and overflow pages are zeroed in-place and wal_checkpoint(TRUNCATE) resets
+            # the -wal file without needing a synchronous per-delete VACUUM.
             self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
             self._conn.commit()
 
@@ -375,7 +376,7 @@ class LangGraphSqliteSaverDefaultTarget(_BaseLangGraphSqliteSaverTarget):
 
 
 class LangGraphSqliteSaverSecureTarget(_BaseLangGraphSqliteSaverTarget):
-    """AFTER: `PRAGMA secure_delete = ON` + `wal_checkpoint(TRUNCATE)` + `VACUUM` clears WAL/DB residue."""
+    """AFTER: `PRAGMA secure_delete = ON` + `wal_checkpoint(TRUNCATE)` clears WAL/DB residue on new deletes."""
 
     name = "langgraph-sqlite-saver-secure"
     secure_wal_purge = True

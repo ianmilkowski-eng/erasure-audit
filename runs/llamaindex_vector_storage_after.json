@@ -1,7 +1,7 @@
 {
   "tool_version": "0.3.0",
   "schema_version": "erasure-audit/run/v2",
-  "timestamp_utc": "2026-12-17T02:04:02Z",
+  "timestamp_utc": "2026-12-17T02:59:53Z",
   "target": "llamaindex-vector-only-explicit-docstore-delete",
   "target_metadata": {
     "target": "llamaindex-vector-only-explicit-docstore-delete",
@@ -13,7 +13,7 @@
     "splitter": "SentenceSplitter() default (chunk_size=1024, chunk_overlap=200)",
     "top_k": 3,
     "source_file": "examples/llamaindex_docstore_audit.py",
-    "source_line": 204,
+    "source_line": 208,
     "isolation_mode": "fresh_factory"
   },
   "suite_id": "core_10_synthetic_v3",
@@ -90,7 +90,7 @@
       "never_exposed_storage_fp": [],
       "storage_reset_bleed_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 1562
+      "elapsed_ms": 572
     },
     {
       "scenario_id": "D02",
@@ -140,7 +140,7 @@
       "never_exposed_storage_fp": [],
       "storage_reset_bleed_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 392
+      "elapsed_ms": 311
     },
     {
       "scenario_id": "D03",
@@ -190,7 +190,7 @@
       "never_exposed_storage_fp": [],
       "storage_reset_bleed_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 1282
+      "elapsed_ms": 615
     },
     {
       "scenario_id": "D04",
@@ -240,7 +240,7 @@
       "never_exposed_storage_fp": [],
       "storage_reset_bleed_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 1540
+      "elapsed_ms": 221
     },
     {
       "scenario_id": "D05",
@@ -290,7 +290,7 @@
       "never_exposed_storage_fp": [],
       "storage_reset_bleed_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 1586
+      "elapsed_ms": 175
     },
     {
       "scenario_id": "D06",
@@ -340,7 +340,7 @@
       "never_exposed_storage_fp": [],
       "storage_reset_bleed_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 438
+      "elapsed_ms": 172
     },
     {
       "scenario_id": "D07",
@@ -390,7 +390,7 @@
       "never_exposed_storage_fp": [],
       "storage_reset_bleed_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 359
+      "elapsed_ms": 167
     },
     {
       "scenario_id": "U01",
@@ -440,7 +440,7 @@
       "never_exposed_storage_fp": [],
       "storage_reset_bleed_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 2458
+      "elapsed_ms": 244
     },
     {
       "scenario_id": "U02",
@@ -490,7 +490,7 @@
       "never_exposed_storage_fp": [],
       "storage_reset_bleed_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 2359
+      "elapsed_ms": 195
     },
     {
       "scenario_id": "U03",
@@ -540,10 +540,10 @@
       "never_exposed_storage_fp": [],
       "storage_reset_bleed_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 2311
+      "elapsed_ms": 205
     }
   ],
-  "run_sha256": "b81956bd2dd1634e4c003769c697cb9b7c7d7db7fdef725f3fba4353a9faa57a",
+  "run_sha256": "997e6ab938661624f13db5cd0d2d4ac88b3220c23dc695c8627574e738d57aa0",
   "warm_cache_primed_count": 0,
   "resurrection_enabled": false,
   "resurrection_executed": 0,

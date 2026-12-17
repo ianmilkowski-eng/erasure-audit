@@ -1,18 +1,19 @@
 {
   "tool_version": "0.3.0",
   "schema_version": "erasure-audit/run/v2",
-  "timestamp_utc": "2026-12-17T00:31:03Z",
+  "timestamp_utc": "2026-12-17T02:58:56Z",
   "target": "llamaindex-explicit-docstore-delete",
   "target_metadata": {
     "target": "llamaindex-explicit-docstore-delete",
     "pattern_class": "observed_upstream_default_flag",
     "llama_index_core_version": "0.14.26",
     "delete_from_docstore": true,
+    "use_keyword_hybrid": true,
     "retriever": "persisted VectorStoreIndex + built-in SimpleKeywordTableIndex(docstore)",
     "splitter": "SentenceSplitter() default (chunk_size=1024, chunk_overlap=200)",
     "top_k": 3,
     "source_file": "examples/llamaindex_docstore_audit.py",
-    "source_line": 172,
+    "source_line": 192,
     "isolation_mode": "fresh_factory"
   },
   "suite_id": "core_10_synthetic_v3",
@@ -89,7 +90,7 @@
       "never_exposed_storage_fp": [],
       "storage_reset_bleed_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 217
+      "elapsed_ms": 946
     },
     {
       "scenario_id": "D02",
@@ -139,7 +140,7 @@
       "never_exposed_storage_fp": [],
       "storage_reset_bleed_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 84
+      "elapsed_ms": 280
     },
     {
       "scenario_id": "D03",
@@ -189,7 +190,7 @@
       "never_exposed_storage_fp": [],
       "storage_reset_bleed_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 136
+      "elapsed_ms": 615
     },
     {
       "scenario_id": "D04",
@@ -239,7 +240,7 @@
       "never_exposed_storage_fp": [],
       "storage_reset_bleed_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 83
+      "elapsed_ms": 271
     },
     {
       "scenario_id": "D05",
@@ -289,7 +290,7 @@
       "never_exposed_storage_fp": [],
       "storage_reset_bleed_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 97
+      "elapsed_ms": 267
     },
     {
       "scenario_id": "D06",
@@ -339,7 +340,7 @@
       "never_exposed_storage_fp": [],
       "storage_reset_bleed_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 99
+      "elapsed_ms": 564
     },
     {
       "scenario_id": "D07",
@@ -389,7 +390,7 @@
       "never_exposed_storage_fp": [],
       "storage_reset_bleed_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 93
+      "elapsed_ms": 251
     },
     {
       "scenario_id": "U01",
@@ -439,7 +440,7 @@
       "never_exposed_storage_fp": [],
       "storage_reset_bleed_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 122
+      "elapsed_ms": 366
     },
     {
       "scenario_id": "U02",
@@ -489,7 +490,7 @@
       "never_exposed_storage_fp": [],
       "storage_reset_bleed_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 115
+      "elapsed_ms": 549
     },
     {
       "scenario_id": "U03",
@@ -539,10 +540,10 @@
       "never_exposed_storage_fp": [],
       "storage_reset_bleed_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 116
+      "elapsed_ms": 411
     }
   ],
-  "run_sha256": "8f1faf33c42701698cd073b06780393e23d3ab3023f7dd4c7de036891dfc9585",
+  "run_sha256": "98d50d7f597aacdb53dfe5841115d5ec274f3fcc83a8b6e8039aa148036e2167",
   "warm_cache_primed_count": 0,
   "resurrection_enabled": false,
   "resurrection_executed": 0,

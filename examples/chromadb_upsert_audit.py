@@ -5,7 +5,7 @@ Demonstrates an Integration Footgun Pattern in standard chunked RAG pipelines:
 - DELETE uses official `collection.delete(where={"doc_id": doc_id})` -> 0/7 leaks.
 - UPDATE (`ChromaNaiveUpsertTarget`) calls `collection.upsert()` with deterministic
   chunk IDs (`doc_id#chunk_0`, `#chunk_1`, ...). When a revised document shrinks
-  from 3 chunks to 2 chunks, `#chunk_2` remains orphaned in the vector index.
+  from 5 chunks to 1 chunk (`#chunk_0`), `#chunk_1..#chunk_4` remain orphaned in the vector index.
 - Fixed (`ChromaDeleteBeforeUpsertTarget`) calls `collection.delete(where={"doc_id": doc_id})`
   before `collection.upsert()` -> 0/3 UPDATE leaks, 0/7 DELETE leaks.
 

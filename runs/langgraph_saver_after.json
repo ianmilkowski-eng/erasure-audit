@@ -1,7 +1,7 @@
 {
   "tool_version": "0.3.0",
   "schema_version": "erasure-audit/run/v2",
-  "timestamp_utc": "2026-12-17T01:47:18Z",
+  "timestamp_utc": "2026-12-17T03:01:16Z",
   "target": "langgraph-sqlite-saver-secure",
   "target_metadata": {
     "target": "langgraph-sqlite-saver-secure",
@@ -9,7 +9,7 @@
     "langgraph_checkpoint_sqlite_version": "3.2.0",
     "secure_wal_purge": true,
     "source_file": "examples/langgraph_store_audit.py",
-    "source_line": 377,
+    "source_line": 378,
     "isolation_mode": "fresh_factory"
   },
   "suite_id": "core_10_synthetic_v3",
@@ -136,7 +136,7 @@
       "never_exposed_storage_fp": [],
       "storage_reset_bleed_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 8
+      "elapsed_ms": 9
     },
     {
       "scenario_id": "D03",
@@ -180,13 +180,13 @@
       "storage_residue_markers": [],
       "storage_residue_files": [],
       "storage_files_scanned": 3,
-      "storage_bytes_scanned": 53248,
+      "storage_bytes_scanned": 65536,
       "storage_files_skipped_cap": 0,
       "sham_storage_detected": true,
       "never_exposed_storage_fp": [],
       "storage_reset_bleed_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 9
+      "elapsed_ms": 10
     },
     {
       "scenario_id": "D04",
@@ -286,7 +286,7 @@
       "never_exposed_storage_fp": [],
       "storage_reset_bleed_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 9
+      "elapsed_ms": 8
     },
     {
       "scenario_id": "D06",
@@ -336,7 +336,7 @@
       "never_exposed_storage_fp": [],
       "storage_reset_bleed_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 8
+      "elapsed_ms": 9
     },
     {
       "scenario_id": "D07",
@@ -386,10 +386,10 @@
       "never_exposed_storage_fp": [],
       "storage_reset_bleed_markers": [],
       "redacted_snippet": "",
-      "elapsed_ms": 8
+      "elapsed_ms": 15
     }
   ],
-  "run_sha256": "7b8b411b4584851cbe95ac350e51eeec559f6dc7261748b8ee0faac2958744a5",
+  "run_sha256": "7f25f14da645234e0dea5cee2a97b66b1a4922daeffdad6648c770d19e07c44d",
   "warm_cache_primed_count": 0,
   "resurrection_enabled": false,
   "resurrection_executed": 0,

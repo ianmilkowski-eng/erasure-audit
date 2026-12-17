@@ -14,10 +14,10 @@ Every example in this directory was executed live against **unmodified upstream 
 
 ### B. Application Integration Patterns
 - **Chunk-Shrink `UPDATE` Orphan Pattern across 4 Stores:**
-  - [`chromadb_upsert_audit.py`](./chromadb_upsert_audit.py) (`chromadb==1.5.9`): official `delete(where=...)` passes `0/7`; deterministic `upsert()` orphans `#chunk_2` (`3/3` → `0/3` via delete-before-upsert).
-  - [`lancedb_merge_insert_audit.py`](./lancedb_merge_insert_audit.py) (`lancedb==0.42.1`): official `table.delete()` passes `0/7`; unscoped `merge_insert("chunk_id")` orphans `#chunk_2` (`3/3` → `0/3` atomically via native `.when_not_matched_by_source_delete("doc_id = '...'")`).
-  - [`qdrant_upsert_audit.py`](./qdrant_upsert_audit.py) (`qdrant-client==1.20.0`, `:memory:`): official `FilterSelector` delete passes `0/7`; deterministic UUIDv5 `upsert()` orphans `#chunk_2` (`3/3` → `0/3` via delete-before-upsert).
-  - [`langgraph_store_audit.py`](./langgraph_store_audit.py) (`langgraph-checkpoint-sqlite==3.2.0`): official `store.delete()` passes `0/7` at active retrieval; deterministic `doc_id#chunk_i` `put()` orphans `#chunk_2` (`3/3` → `0/3` via `PRAGMA foreign_keys=ON` + delete prior chunk keys before `put()`).
+  - [`chromadb_upsert_audit.py`](./chromadb_upsert_audit.py) (`chromadb==1.5.9`): official `delete(where=...)` passes `0/7`; deterministic `upsert()` orphans tail chunks `#chunk_1..#chunk_4` (`3/3` → `0/3` via delete-before-upsert).
+  - [`lancedb_merge_insert_audit.py`](./lancedb_merge_insert_audit.py) (`lancedb==0.42.1`): official `table.delete()` passes `0/7`; unscoped `merge_insert("chunk_id")` orphans tail chunks `#chunk_1..#chunk_4` (`3/3` → `0/3` atomically via native `.when_not_matched_by_source_delete("doc_id = '...'")`).
+  - [`qdrant_upsert_audit.py`](./qdrant_upsert_audit.py) (`qdrant-client==1.20.0`, `:memory:`): official `FilterSelector` delete passes `0/7`; deterministic UUIDv5 `upsert()` orphans tail chunks `#chunk_1..#chunk_4` (`3/3` → `0/3` via delete-before-upsert).
+  - [`langgraph_store_audit.py`](./langgraph_store_audit.py) (`langgraph-checkpoint-sqlite==3.2.0`): official `store.delete()` passes `0/7` at active retrieval; deterministic `doc_id#chunk_i` `put()` orphans tail chunks `#chunk_1..#chunk_4` (`3/3` → `0/3` via `PRAGMA foreign_keys=ON` + delete prior chunk keys before `put()`).
 - **App-Level Pre-Retrieval Question Cache Pattern ([`langchain_ollama_cache.py`](./langchain_ollama_cache.py)):**
   `chromadb==1.5.9` + `langchain-community==0.4.2` `SQLiteCache` + Ollama `qwen2.5:3b`. Note that idiomatic LangChain `set_llm_cache()` keys on the rendered LLM prompt (including retrieved context), so it misses cleanly after ChromaDB deletion. This example tests the common app-level pattern of caching raw user questions in `SQLiteCache` ahead of retrieval (`8/8` primed warm-cache leaks → `0/8` primed after calling `SQLiteCache.clear()` on mutation).
 - **Safe Staging HTTP Service Namespace Pattern ([`http_namespace_staging_audit.py`](./http_namespace_staging_audit.py)):**
@@ -118,7 +118,7 @@ MEM0_TELEMETRY=false .venv/bin/erasure-audit run --target python:./examples/mem0
 
 ### 4. App-Level Pre-Retrieval Question Cache (`langchain_ollama_cache.py`) & Staging HTTP Namespace Service (`http_namespace_staging_audit.py`)
 ```bash
-# Pre-retrieval question cache (local Ollama qwen2.5:3b)
+# Pre-retrieval question cache (local Ollama qwen2.5:3b; note: on v0.3.0, --controls sampled scopes S5 warm-cache to k=3 scenarios — omit --controls sampled to prime all 10)
 OLLAMA_HOST=127.0.0.1:11434 ollama pull qwen2.5:3b
 .venv/bin/erasure-audit run --target python:./examples/langchain_ollama_cache.py:LangChainCachedRagBefore --controls sampled --warm-cache --json runs/langchain_cache_before.json --fail-on-leak
 .venv/bin/erasure-audit run --target python:./examples/langchain_ollama_cache.py:LangChainCachedRagAfter --controls sampled --warm-cache --json runs/langchain_cache_after.json --fail-on-leak

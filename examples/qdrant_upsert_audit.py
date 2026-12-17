@@ -5,8 +5,8 @@ Demonstrates the same chunk-shrink Integration Footgun Pattern on unmodified
 `qdrant-client==1.20.0` running in local `:memory:` mode with ONNX MiniLM-L6-v2
 embeddings:
 - Official payload-filter deletion (`FilterSelector` on `doc_id`) passes `0/7` DELETE cleanly.
-- Deterministic UUIDv5 chunk `upsert()` overwrites chunks `#0` and `#1` when a document
-  shrinks from 3 chunks to 2, leaving `#2` orphaned (`3/3` leaks).
+- Deterministic UUIDv5 chunk `upsert()` overwrites chunk `#0` when a document
+  shrinks from 5 chunks to 1, leaving tail chunks `#1..#4` orphaned (`3/3` leaks).
 - Deleting prior points by `doc_id` filter before `upsert()` drops UPDATE leaks to `0/3`.
 
 Usage:

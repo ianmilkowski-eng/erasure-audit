@@ -104,6 +104,10 @@ class _BaseLlamaIndexHybridTarget(Target):
                 pass
             self._tmpdir = None
 
+    @property
+    def storage_paths_supported(self) -> bool:
+        return self.enable_storage_scan
+
     def storage_paths(self) -> tuple[str, ...]:
         if self.enable_storage_scan and self._tmpdir is not None:
             return (self._tmpdir.name,)
