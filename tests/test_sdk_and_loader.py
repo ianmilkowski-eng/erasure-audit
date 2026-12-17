@@ -162,7 +162,7 @@ class TestSdkAndLoader(unittest.TestCase):
         report = audit(loaded)
         self.assertTrue(report.passed)
         self.assertEqual(report.scenarios_executed, 10)
-        self.assertEqual(erasure_audit.__version__, "0.3.0")
+        self.assertEqual(report.tool_version, erasure_audit.__version__)
 
     def test_five_line_sdk_namespace_isolation_with_contextvar(self) -> None:
         buckets: Dict[str, Dict[str, str]] = {}

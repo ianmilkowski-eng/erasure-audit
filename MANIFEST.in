@@ -1,5 +1,5 @@
 # Name public files explicitly so local reports, scripts and artwork stay out.
-include LICENSE
+include LICENSE README.md PYPI.md
 include BASELINES.md CONTRIBUTING.md RESEARCH.md action.yml
 include .claude-plugin/plugin.json
 include skills/erasure-audit/SKILL.md

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Command-line interface for erasure-audit v0.3.0."""
+"""Command-line interface for erasure-audit."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ import shlex
 import sys
 import tempfile
 import unicodedata
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from erasure_audit.diff import diff_receipts, render_diff_markdown, write_diff_markdown
@@ -297,23 +297,21 @@ def _cmd_run(args: argparse.Namespace, raw_argv: Optional[List[str]]) -> int:
 
     rerun_cmd = None
     if raw_argv is not None:
+        # Match parsed values, including abbreviated flags and --flag=value.
+        # A shared report should not reveal a local storage or home directory.
+        storage = set(args.storage_path or ())
         safe_argv: List[str] = []
-        scrub_next = False
         for tok in raw_argv:
-            if scrub_next:
-                scrub_next = False
-                if tok.startswith("/") or tok.startswith("~"):
-                    safe_argv.append("<storage-path>")
-                else:
-                    safe_argv.append(tok)
-            elif tok == "--storage-path":
-                safe_argv.append(tok)
-                scrub_next = True
-            elif tok.startswith("--storage-path="):
-                val = tok.split("=", 1)[1]
-                safe_argv.append("--storage-path=<storage-path>" if (val.startswith("/") or val.startswith("~")) else tok)
+            flag, sep, value = tok.partition("=") if tok.startswith("--") else ("", "", tok)
+            if not sep:
+                flag, value = "", tok
+            if value in storage:
+                value = "<storage-path>"
             else:
-                safe_argv.append(tok)
+                path = value.removeprefix("python:")
+                if path.startswith(("/", "~")) or PureWindowsPath(path).anchor:
+                    value = "<local-path>"
+            safe_argv.append(flag + sep + value)
         rerun_cmd = "erasure-audit " + " ".join(shlex.quote(a) for a in safe_argv)
 
     if args.out:

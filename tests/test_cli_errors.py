@@ -185,6 +185,19 @@ class TestCliErrors(unittest.TestCase):
         self.assertIn("--storage-path", self.assert_error(*RUN, "--storage-path", db, "--json", db))
         self.assertEqual(db.read_bytes(), b"keep this file")
 
+    def test_report_hides_storage_and_absolute_paths_in_rerun_command(self):
+        db = self.root / "private test file"
+        db.write_bytes(b"example")
+        dest = self.root / "report.md"
+        for option in ("--storage-path", "--storage-pa"):
+            for flags in ([option, str(db)], [f"{option}={db}"]):
+                with self.subTest(flags=flags), redirect_stdout(io.StringIO()):
+                    self.assertEqual(main([*RUN, *flags, f"--out={dest}"]), 0)
+                    content = dest.read_text(encoding="utf-8")
+                    self.assertIn("<storage-path>", content)
+                    self.assertIn("<local-path>", content)
+                    self.assertNotIn(str(self.root), content)
+
     def test_temporary_target_link_is_checked_before_close(self):
         db = self.root / "permanent"
         db.write_bytes(b"keep this file")

@@ -9,6 +9,8 @@ import urllib.request
 from pathlib import Path
 from typing import List, Optional, Sequence, Tuple
 
+from erasure_audit import __version__
+
 _HF_BASE = "https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/main"
 _MODEL_FILES = {
     "model.onnx": f"{_HF_BASE}/onnx/model.onnx",
@@ -30,7 +32,7 @@ def _download_atomic(url: str, dest: Path) -> None:
     tmp_path = Path(tmp_name)
     try:
         os.close(fd)
-        req = urllib.request.Request(url, headers={"User-Agent": "erasure-audit/0.3.0"})
+        req = urllib.request.Request(url, headers={"User-Agent": f"erasure-audit/{__version__}"})
         with urllib.request.urlopen(req, timeout=120.0) as resp, tmp_path.open("wb") as out:
             while True:
                 chunk = resp.read(1024 * 256)

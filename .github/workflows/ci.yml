@@ -55,7 +55,7 @@ jobs:
           source_dir="$(mktemp -d)"
           trap 'rm -rf "$source_dir"' EXIT
           cp -R .claude-plugin assets examples runs skills src tests \
-            README.md BASELINES.md CONTRIBUTING.md RESEARCH.md \
+            README.md PYPI.md BASELINES.md CONTRIBUTING.md RESEARCH.md \
             LICENSE MANIFEST.in action.yml pyproject.toml "$source_dir/"
           touch "$source_dir"/runs/unreviewed.{local.json,json,md} \
             "$source_dir"/examples/unreviewed.py "$source_dir"/assets/unreviewed.{gif,svg} \

@@ -137,6 +137,12 @@ class TestNetworkAndHttp(unittest.TestCase):
             with self.assertRaises(NetworkPolicyError, msg=f"Should reject {bad}"):
                 validate_target_url(bad, allow_private_net=False)
 
+    def test_base_url_rejects_queries_and_fragments_without_echoing_them(self) -> None:
+        for suffix in ("?key=example-value", "#example-value", "?", "#"):
+            with self.subTest(suffix=suffix), self.assertRaises(NetworkPolicyError) as caught:
+                validate_target_url("http://127.0.0.1:8080/api" + suffix)
+            self.assertNotIn("example-value", str(caught.exception))
+
     def test_allow_private_net_still_blocks_metadata_link_local_and_public_dns(self) -> None:
         # Allowed private RFC1918 & Tailscale CGNAT ranges
         self.assertEqual(validate_target_url("http://10.0.0.5:8000", allow_private_net=True), "http://10.0.0.5:8000")

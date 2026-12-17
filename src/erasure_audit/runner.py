@@ -60,7 +60,7 @@ from erasure_audit.target import (
 )
 
 
-TOOL_VERSION = "0.3.0"
+TOOL_VERSION = "0.3.1"
 SCHEMA_VERSION = "erasure-audit/run/v2"
 
 

@@ -1,6 +1,6 @@
 {
   "name": "erasure-audit",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Audit RAG, vector DB, agent-memory, and cache pipelines for ghost data after DELETE and UPDATE using zero-dependency erasure-audit.",
   "author": {
     "name": "Ian Milkowski",

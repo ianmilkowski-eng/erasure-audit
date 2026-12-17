@@ -13,7 +13,7 @@ from erasure_audit.cli import _build_parser
 from erasure_audit.target import load_python_target
 
 ROOT = Path(__file__).resolve().parents[1]
-GUIDES = ("README.md", "RESEARCH.md", "examples/README.md", "skills/erasure-audit/SKILL.md")
+GUIDES = ("README.md", "PYPI.md", "RESEARCH.md", "examples/README.md", "skills/erasure-audit/SKILL.md")
 
 
 def shell_lines(guide: str):
@@ -44,7 +44,7 @@ class TestInstructions(unittest.TestCase):
                     if words[0] == "MEM0_TELEMETRY=false":
                         words = words[1:]
                     self.assertEqual(words[0], "erasure-audit")
-                    if "--help" in words:
+                    if "--help" in words or "--version" in words:
                         continue
                     args = parser.parse_args(words[1:])
                     for flag in ("--json", "--out", "--sarif", "--junit"):
@@ -81,6 +81,17 @@ class TestInstructions(unittest.TestCase):
                 compared.update(words[2:4])
         self.assertEqual(len(saved), 20)
         self.assertEqual(saved, compared)
+
+    def test_package_page_links_work_outside_the_repository(self) -> None:
+        project = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertIn('readme = "PYPI.md"', project)
+        page = (ROOT / "PYPI.md").read_text(encoding="utf-8")
+        links = re.findall(r"\]\(([^)\s]+)\)", page)
+        self.assertTrue(links)
+        for url in links:
+            self.assertTrue(url.startswith("https://"), url)
+            if "/blob/main/" in url:
+                self.assertTrue((ROOT / url.split("/blob/main/")[1].split("#")[0]).is_file(), url)
 
     def test_instructions_point_to_local_files(self) -> None:
         for name in (*GUIDES, "BASELINES.md", "CONTRIBUTING.md"):

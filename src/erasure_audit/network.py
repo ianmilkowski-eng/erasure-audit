@@ -83,6 +83,11 @@ def validate_target_url(
         raise NetworkPolicyError("Target URL must be a non-empty string.")
 
     cleaned = url.strip()
+    # Endpoint paths are appended to this URL and it appears in reports.
+    if "?" in cleaned or "#" in cleaned:
+        raise NetworkPolicyError(
+            "Use a base URL without a query or fragment. Use --auth-env for authentication."
+        )
     parsed = urlparse(cleaned)
 
     if parsed.scheme.lower() not in ALLOWED_SCHEMES:
