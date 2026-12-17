@@ -74,7 +74,7 @@ class _BaseLlamaIndexHybridTarget(Target):
 
     def __init__(self) -> None:
         self._embed = _LocalMiniLMEmbedding(model_name="onnx-minilm-l6-v2")
-        self._splitter = SentenceSplitter(chunk_size=140, chunk_overlap=0)
+        self._splitter = SentenceSplitter()  # unmodified LlamaIndex default (chunk_size=1024, chunk_overlap=200)
         self._tmpdir: Optional[tempfile.TemporaryDirectory[str]] = None
         self._index: Optional[VectorStoreIndex] = None
         self._kw_index: Optional[SimpleKeywordTableIndex] = None
@@ -109,6 +109,7 @@ class _BaseLlamaIndexHybridTarget(Target):
             "llama_index_core_version": importlib.metadata.version("llama-index-core"),
             "delete_from_docstore": self.delete_from_docstore,
             "retriever": "persisted VectorStoreIndex + built-in SimpleKeywordTableIndex(docstore)",
+            "splitter": "SentenceSplitter() default (chunk_size=1024, chunk_overlap=200)",
             "top_k": self.top_k,
         }
 

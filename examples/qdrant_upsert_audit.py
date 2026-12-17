@@ -71,7 +71,7 @@ class _BaseQdrantTarget(Target):
     """Unmodified Qdrant local `:memory:` vector store with ONNX MiniLM-L6-v2 embeddings."""
 
     delete_before_upsert: bool = False
-    chunk_size: int = 500
+    chunk_size: int = 1500
     top_k: int = 3
     collection_name: str = "audit_docs"
 

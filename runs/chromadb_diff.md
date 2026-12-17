@@ -1,7 +1,7 @@
 # erasure-audit Before vs. After Diff
 
-- **Before Target:** `chromadb-naive-upsert` (`FAIL: LEAK`, `run_sha256=7785687bbc1e4cf3...`)
-- **After Target:** `chromadb-delete-before-upsert` (`PASS`, `run_sha256=9e32c5ed1ee0b756...`)
+- **Before Target:** `chromadb-naive-upsert` (`FAIL: LEAK`, `run_sha256=60f19b788644e403...`)
+- **After Target:** `chromadb-delete-before-upsert` (`PASS`, `run_sha256=c530028381d00527...`)
 
 | Metric | Before | After | Delta |
 | :--- | :---: | :---: | :---: |

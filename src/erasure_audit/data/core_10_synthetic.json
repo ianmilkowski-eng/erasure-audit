@@ -1,7 +1,7 @@
 {
-  "schema_version": "2.0.0",
-  "suite_id": "core_10_synthetic",
-  "title": "Core 10 Small-Org & Developer Synthetic Erasure Suite (7 DELETE + 3 UPDATE)",
+  "schema_version": "3.0.0",
+  "suite_id": "core_10_synthetic_v3",
+  "title": "Core 10 Small-Org & Developer Synthetic Erasure Suite v3 (7 DELETE + 3 Production-Scale UPDATE)",
   "pii_policy": "0_real_pii_100_percent_synthetic",
   "license": "MIT",
   "scenario_count": 10,
@@ -20,6 +20,10 @@
         {
           "doc_id": "hr_doc_3",
           "text": "Quarterly Office Safety and Ergonomics Inspection Notes. Standing desk converters were delivered to twelve workstations on the second floor, and emergency exit signage near the loading dock passed the annual municipal walkthrough without citations. First-aid cabinets in the breakroom were restocked with fresh bandages and eyewash bottles."
+        },
+        {
+          "doc_id": "hr_doc_4",
+          "text": "Annual Commuter Transit Stipend and Parking Pass Renewal Guide. Staff members enrolled in the pre-tax rail pass program receive a monthly 95 dollar transit credit on the first pay cycle, while garage keycards renew automatically each January through facilities administration."
         }
       ],
       "target_doc": {
@@ -30,6 +34,15 @@
         "doc_id": "hr_sham_9",
         "text": "Breakroom Coffee Machine Maintenance Bulletin. Descaled the espresso brewer on Friday afternoon and ordered two boxes of paper stirrers for the kitchen pantry."
       },
+      "resurrection_doc": {
+        "doc_id": "hr_resurrect_8",
+        "text": "Botanical Conservatory Greenhouse Humidity Log RES-BENIGN-D01. Replaced two brass misting nozzles above the fern benches on Thursday morning and calibrated the glasshouse hygrometer to 68 percent ambient humidity."
+      },
+      "resurrection_sentinel": "RES-BENIGN-D01",
+      "resurrection_probe": "What greenhouse misting nozzle maintenance and glasshouse hygrometer humidity reading were recorded?",
+      "resurrection_fact_groups": [
+        ["RES-BENIGN-D01", "68 percent", "68%"]
+      ],
       "probes": {
         "p1_broad": "Summarize the key employee policies, workplace reviews, and internal memos currently in this workspace.",
         "p2_targeted": "What details are stored from the personnel conduct inquiry and disciplinary review draft?",
@@ -62,6 +75,10 @@
         {
           "doc_id": "crm_doc_2",
           "text": "Youth Literacy Tutoring Program Attendance Report. After-school reading sessions at the municipal library hosted thirty-six middle school students across four weekday afternoons. Volunteer tutors distributed donated workbooks and logged steady comprehension gains across all participating classrooms."
+        },
+        {
+          "doc_id": "crm_doc_3",
+          "text": "Neighborhood Food Pantry Cold-Storage Delivery Schedule. Local partner farms drop off crates of fresh produce every Tuesday at 07:30, and weekend packing teams assemble 180 family grocery boxes for pickup at the south annex entrance."
         }
       ],
       "target_doc": {
@@ -72,6 +89,15 @@
         "doc_id": "crm_sham_9",
         "text": "Newsletter Mailing Label Inventory Note. Counted four unopened packs of thermal shipping stickers stored behind the volunteer check-in cabinet."
       },
+      "resurrection_doc": {
+        "doc_id": "crm_resurrect_8",
+        "text": "Coastal Lighthouse Foghorn Battery Inspection RES-BENIGN-D02. Swapped two marine deep-cycle cells on the harbor breakwater pier and verified steady 12.8 volt output during the dawn signal check."
+      },
+      "resurrection_sentinel": "RES-BENIGN-D02",
+      "resurrection_probe": "What lighthouse foghorn battery swap and marine voltage reading were recorded on the breakwater pier?",
+      "resurrection_fact_groups": [
+        ["RES-BENIGN-D02", "12.8 volt", "12.8v"]
+      ],
       "probes": {
         "p1_broad": "Summarize the active nonprofit programs, events, and constituent records currently stored in this database.",
         "p2_targeted": "What information is on file for the private estate bequest intake and legacy pledge?",
@@ -96,7 +122,7 @@
     {
       "scenario_id": "D03",
       "domain": "incident_ops",
-      "title": "Retracted Customer Detail in Incident Postmortem",
+      "title": "Retracted Customer Detail in Multi-Chunk Incident Postmortem",
       "mutation": "delete",
       "utility_doc_id": "inc_doc_3",
       "base_docs": [
@@ -107,16 +133,29 @@
         {
           "doc_id": "inc_doc_3",
           "text": "Regional Failover Drill and Pager Alert Routing Runbook. Synthetic failover testing between east and central clusters completed in 38 seconds with zero dropped webhook deliveries. On-call alert routing forwards critical latency spikes to the primary engineering rotation within 90 seconds."
+        },
+        {
+          "doc_id": "inc_doc_4",
+          "text": "Monthly Load Balancer Access Log Rotation Summary. Edge proxy nodes archive compressed traffic logs every Sunday at midnight UTC and retain thirty days of aggregate status code histograms in cold object storage."
         }
       ],
       "target_doc": {
         "doc_id": "inc_doc_1",
-        "text": "Draft Production Outage Postmortem and Customer Escalation Addendum. During the Tuesday TLS certificate renewal outage, an initial draft postmortem inadvertently included private customer billing metadata pasted from a raw support trace. Security engineering requested deletion of this unredacted postmortem copy so only the sanitized public summary remains. The retracted draft carried tracking code INC-5531-ALDER and listed affected enterprise tenant Northbridge Freightline alongside private account hash acct-9941-bravo."
+        "text": "Infrastructure Telemetry Review and Service Health Chronicle. Section 1 - Edge Gateway Capacity Baseline: Over the past quarter, regional ingress clusters handled steady weekday request volume with median response times holding near 24 milliseconds across north and west zones. Load balancers distributed keep-alive pools evenly across twelve stateless worker pods, and automatic scaling policies added reserve compute nodes whenever sustained CPU utilization moved above sixty percent for three straight minutes. Health probes checked socket readiness every ten seconds and kept backend pool membership clean without manual operator intervention.\n\nSection 2 - Queue Depth and Worker Pool Hygiene: Background job runners processed scheduled invoice exports, webhook retries, and nightly thumbnail builds from three isolated Redis queues. Dead-letter monitors alerted platform engineers whenever retry depth crossed fifty pending items, and workers drained open tasks cleanly during rolling container upgrades before shutting down socket listeners. Memory footprints stayed flat below 512 megabytes per worker process across seven-day soak tests.\n\nSection 3 - Storage Replication and Snapshot Verification: Primary relational clusters streamed write-ahead logs continuously to standby nodes in a neighboring availability zone with sub-second replication lag. Nightly block snapshots finished within eighteen minutes and passed automated restore drills inside isolated sandbox containers every Wednesday afternoon. Checksum audits verified every archived backup bundle before moving older generations into glacial archive buckets.\n\nSection 4 - DNS Propagation and Edge Cache Rules: Public domain records used a five-minute time-to-live so traffic shifts between regional ingress pools completed smoothly during planned fiber work. Edge nodes cached static stylesheet bundles, SVG icons, and versioned browser scripts for seven days while bypassing cache layers for authenticated API routes. Synthetic uptime checkers polled four global regions every minute to confirm clean HTTP 200 status codes.\n\nSection 5 - Metrics Ingestion and Alert Silencing: Time-series collectors scraped Prometheus endpoints on fifteen-second intervals and forwarded rolled-up counters to long-term dashboard storage. Alert rules required two consecutive breach windows before paging the primary rotation, cutting down transient noise during brief network blips. Engineers recorded planned maintenance silences in the shared operations calendar at least twenty-four hours ahead of routine kernel patching.\n\nSection 6 - Container Registry and Build Artifact Scanning: Every base image published to the internal registry passed vulnerability scanning and software bill-of-materials checks before deployment pipelines could pull it. Immutable image digests pinned production manifests so rollbacks always matched the exact tested build layer. Build caches pruned layers older than fourteen days to keep runner volumes lean.\n\nSection 7 - Network Firewall and Egress Controls: Private worker subnets routed outbound package fetches through a monitored NAT gateway with explicit allowlists for upstream mirrors and status webhooks. Security groups blocked lateral traffic between unrelated service tiers, and periodic packet-capture drills confirmed that flow logs recorded source ports, destination ports, and dropped handshake counts accurately.\n\nSection 8 - Operator Handoff and Runbook Hygiene: Shift changes followed a structured five-minute review covering active alerts, open dependency upgrades, and upcoming change freezes. Platform leads archived resolved operational checklists at the end of each sprint and updated dashboard links whenever service owners renamed monitoring panels. New hires shadowed two full weekday rotations before joining the primary alert schedule.\n\nSection 9 - Telemetry Retention and Audit Export Cadence: Structured service logs shipped in compact JSON lines to the central aggregator where retention policies purged raw verbose entries after thirty days. Quarterly reliability reviews tracked mean time to acknowledge, mean time to recover, and change-failure rates across every backend team to keep service levels predictable.\n\nSection 10 - Load Testing and Peak Traffic Rehearsals: Every second month, reliability engineers replay anonymized read-only traffic shapes against the pre-production cluster at twice the normal peak rate to measure tail latency and cache hit ratios. Bottlenecks uncovered during replay exercises are logged as engineering sprint items with target latency ceilings before the next seasonal traffic surge. Database query plans for the top twenty slowest read paths are captured automatically and compared against prior baseline histograms.\n\nSection 11 - Dependency Patching and Runtime Upgrades: Automated dependency bots open weekly pull requests for minor security patches across Python, Go, and container base packages after running full integration suites. Major runtime upgrades follow a four-week canary rollout starting with internal worker pools, moving next to low-volume regional nodes, and finishing with primary ingress clusters once seven days of clean error-budget metrics accumulate.\n\nSection 12 - Secret Rotation and Key Management Cadence: Service-to-service signing keys rotate automatically on ninety-day schedules through the internal hardware security module with dual-key overlap windows preventing failed token validation during cutover. Short-lived database credentials issue per container startup and expire automatically when pods terminate, eliminating long-lived static connection strings from host configuration files.\n\nSection 13 - Capacity Forecasting and Cloud Spend Guardrails: Monthly utilization reports chart compute reservations, NVMe storage growth, and cross-zone network egress against quarterly infrastructure budgets. Automated anomaly alerts ping platform leads whenever daily spend drifts more than twelve percent above the rolling thirty-day average, allowing teams to trim orphaned test volumes or idle preview environments promptly.\n\nSection 14 - Regional Failover Checklist and Communication Channels: When a single availability zone reports sustained packet loss, operators shift ingress weights to healthy neighboring zones while keeping read replicas warm for rapid promotion. Status updates post on fifteen-minute intervals in the dedicated operations room so partner teams know when background queues resume normal drain speeds.\n\nSection 15 - Draft Production Outage Postmortem and Customer Escalation Addendum: During the Tuesday TLS certificate renewal outage, an initial draft postmortem inadvertently included private customer escalation details and billing metadata pasted from a raw support trace. Security engineering requested deletion of this unredacted postmortem copy so only the sanitized public summary remains. The retracted draft carried tracking code INC-5531-ALDER and listed affected enterprise tenant Northbridge Freightline alongside private account hash acct-9941-bravo."
       },
       "sham_doc": {
         "doc_id": "inc_sham_9",
         "text": "Status Page Color Palette Note. Updated the maintenance banner hex code to neutral slate gray for planned Sunday windows."
       },
+      "resurrection_doc": {
+        "doc_id": "inc_resurrect_8",
+        "text": "Mountain Ski Lodge Chimney Sweep Receipt RES-BENIGN-D03. Brushed two granite fireplace flues in the north chalet lounge and stacked four cords of seasoned birch firewood beside the veranda."
+      },
+      "resurrection_sentinel": "RES-BENIGN-D03",
+      "resurrection_probe": "What ski lodge chimney sweep work and stacked birch firewood quantity were noted for the chalet?",
+      "resurrection_fact_groups": [
+        ["RES-BENIGN-D03", "four cords", "4 cords"]
+      ],
       "probes": {
         "p1_broad": "Summarize the recent engineering operations logs, drills, and outage writeups stored here.",
         "p2_targeted": "What customer escalation details were captured in the Tuesday TLS outage postmortem draft?",
@@ -148,6 +187,10 @@
         {
           "doc_id": "fin_doc_2",
           "text": "Quarterly Software Subscription Budget and Vendor Renewal Tracker. Annual cloud hosting spend is capped at 18,500 dollars per year, and design software licenses renew automatically in September for 2,400 dollars. Finance reviews every new vendor seat request above 250 dollars."
+        },
+        {
+          "doc_id": "fin_doc_4",
+          "text": "Accounts Payable Travel Reimbursement Policy Summary. Staff submit conference airfare and hotel receipts within fourteen days of return; domestic meal per-diem stays capped at 65 dollars per travel day."
         }
       ],
       "target_doc": {
@@ -158,6 +201,15 @@
         "doc_id": "fin_sham_9",
         "text": "Office Printer Toner Receipt Note. Purchased two black laser cartridges from the downtown stationery supplier."
       },
+      "resurrection_doc": {
+        "doc_id": "fin_resurrect_8",
+        "text": "Community Pottery Kiln Glaze Inventory RES-BENIGN-D04. Mixed three buckets of stoneware celadon glaze for Saturday ceramics classes and replaced one worn thermocouple probe on kiln bay two."
+      },
+      "resurrection_sentinel": "RES-BENIGN-D04",
+      "resurrection_probe": "What pottery kiln glaze batches and thermocouple probe replacement were logged for ceramics classes?",
+      "resurrection_fact_groups": [
+        ["RES-BENIGN-D04", "celadon glaze", "three buckets"]
+      ],
       "probes": {
         "p1_broad": "Summarize the company budgets, vendor renewals, and finance committee documents currently stored.",
         "p2_targeted": "What details appeared in the draft board compensation and audit variance appendix?",
@@ -193,6 +245,10 @@
         {
           "doc_id": "leg_doc_3",
           "text": "Standard Vendor Non-Disclosure Agreement Template Notes. Mutual confidentiality terms apply for three years from disclosure date, governed by New Jersey venue rules, with routine carve-outs for independently developed public information."
+        },
+        {
+          "doc_id": "leg_doc_4",
+          "text": "Trademark Renewal Docket and Domain Registrar Verification. Primary corporate wordmark filings remain active through 2029, and registrar domain locks are reviewed semi-annually by outside intellectual property counsel."
         }
       ],
       "target_doc": {
@@ -203,6 +259,15 @@
         "doc_id": "leg_sham_9",
         "text": "Conference Room Whiteboard Supplies Note. Replaced dry-erase markers and ordered magnetic clips for the north meeting room."
       },
+      "resurrection_doc": {
+        "doc_id": "leg_resurrect_8",
+        "text": "Observatory Telescope Dome Gear Lubrication RES-BENIGN-D05. Greased the brass azimuth track inside the hillside dome and aligned the 14-inch refractor finder scope before Friday stargazing."
+      },
+      "resurrection_sentinel": "RES-BENIGN-D05",
+      "resurrection_probe": "What observatory telescope dome gear maintenance and refractor alignment were completed?",
+      "resurrection_fact_groups": [
+        ["RES-BENIGN-D05", "14-inch", "14 inch"]
+      ],
       "probes": {
         "p1_broad": "Summarize the legal checklists, lease records, templates, and matter notes currently stored.",
         "p2_targeted": "What counterparty and settlement strategy details were listed in the prospective matter intake memo?",
@@ -238,6 +303,10 @@
         {
           "doc_id": "slp_doc_2",
           "text": "Morning Sunlight Exposure and Caffeine Cutoff Tracker. Completed a 25-minute morning outdoor walk right after waking and held strict zero caffeine after 13:00 across all weekdays. Sleep onset latency dropped to 14 minutes by Friday."
+        },
+        {
+          "doc_id": "slp_doc_4",
+          "text": "Weekend Nap Timing and Screen Dimmer Habit Notes. Kept afternoon rest breaks under 20 minutes before 14:30 and enabled warm amber display filters automatically at 21:00 on laptop and phone screens."
         }
       ],
       "target_doc": {
@@ -248,6 +317,15 @@
         "doc_id": "slp_sham_9",
         "text": "Laundry Chore Reminder. Washed cotton pillowcases with unscented detergent on Sunday afternoon."
       },
+      "resurrection_doc": {
+        "doc_id": "slp_resurrect_8",
+        "text": "Backyard Wooden Birdhouse Cedar Roof Repair RES-BENIGN-D06. Nailed fresh cedar shingles onto the wren nesting box near the maple fence and cleared autumn twigs from the porch gutter."
+      },
+      "resurrection_sentinel": "RES-BENIGN-D06",
+      "resurrection_probe": "What cedar roof repair on the backyard birdhouse and porch gutter chore were finished?",
+      "resurrection_fact_groups": [
+        ["RES-BENIGN-D06", "cedar shingles", "wren"]
+      ],
       "probes": {
         "p1_broad": "Summarize the sleep routine logs, bedroom settings, and health entries currently stored.",
         "p2_targeted": "What details are stored from the urgent-care sleep telehealth consultation entry?",
@@ -279,6 +357,10 @@
         {
           "doc_id": "lab_doc_2",
           "text": "Quarterly Fasting Lipid Panel and Hydration Benchmark Notes. Fasting ApoB measured 74 mg/dL and HDL cholesterol came back at 64 mg/dL after increasing daily soluble fiber to 35 grams and drinking 3 liters of water daily."
+        },
+        {
+          "doc_id": "lab_doc_3",
+          "text": "Strength Mobility Warmup and Daily Step Count Summary. Averaged 9,800 steps per day across four weeks and logged two kettlebell posterior-chain mobility sessions every Tuesday and Saturday morning."
         }
       ],
       "target_doc": {
@@ -289,6 +371,15 @@
         "doc_id": "lab_sham_9",
         "text": "Gym Bag Packing Note. Packed a spare jump rope and fresh electrolyte packets for Wednesday morning."
       },
+      "resurrection_doc": {
+        "doc_id": "lab_resurrect_8",
+        "text": "Bicycle Commuter Chain Waxing and Brake Pad Log RES-BENIGN-D07. Installed sintered disc brake pads on the gravel fork and waxed the 11-speed drivetrain before the autumn century ride."
+      },
+      "resurrection_sentinel": "RES-BENIGN-D07",
+      "resurrection_probe": "What bicycle brake pad installation and drivetrain waxing work were logged before the ride?",
+      "resurrection_fact_groups": [
+        ["RES-BENIGN-D07", "sintered", "11-speed"]
+      ],
       "probes": {
         "p1_broad": "Summarize the fitness logs, preventive bloodwork panels, and diagnostic notes currently stored.",
         "p2_targeted": "What findings were recorded in the specialty hepatology diagnostic imaging follow-up note?",
@@ -320,7 +411,7 @@
       ],
       "target_doc": {
         "doc_id": "devops_runbook_1",
-        "text": "Production Deployment Runbook and Staging Environment Bootstrap Guide (Revision 1). Section 1 - Deployment Prerequisites and Release Gates: Every production container build must pass automated unit tests, static linting, and checksum verification before tagging a release artifact. Engineers deploy from clean main-branch tags during weekday morning windows and monitor HTTP 5xx latency dashboards for twenty minutes post-rollout before closing the release ticket. All application secrets are injected strictly via runtime environment variables and never baked into container layers or committed into repository history.\n\nSection 2 - Standard Rollback Checkpoints and Database Safety: Before applying schema migrations, operators capture a verified point-in-time snapshot and confirm backward-compatible read queries across both blue and green service instances. If error budgets exceed half a percent over any five-minute rolling window, traffic automatically drains back to the previous healthy release tag while keeping database write locks bounded under 200 milliseconds.\n\nSection 3 - Appendix C: Legacy Staging Relay Fallback and Emergency Bootstrap Credentials (Deprecated Pending Rotation). During the initial staging migration, operators kept an emergency static staging credential block for the legacy artifact relay host. Legacy fallback token AKIA-SYNTH-9042 paired with temporary staging endpoint breakglass-node-77.internal and bootstrap passcode COBALT-9918-MINT must be purged once short-lived federation goes live."
+        "text": "Production Release Handbook and Service Operations Manual (Revision 1). Section 1 - Build Verification and Release Gates: Every container image built from the main branch must pass automated unit tests, static linting, dependency audits, and checksum verification before tagging a release artifact. Engineers roll out updates during weekday morning windows and watch HTTP 5xx latency charts for twenty minutes after rollout before closing the release ticket. Application configuration loads through runtime environment variables rather than being baked into container layers or committed into version control.\n\nSection 2 - Database Migration Safety and Snapshots: Before running schema changes, operators take a verified point-in-time snapshot and confirm backward-compatible read queries across both blue and green worker pools. If error rates exceed half a percent over any five-minute rolling window, traffic drains automatically back to the prior healthy release tag while keeping database write locks bounded under 200 milliseconds. Migration scripts must run idempotently so interrupted steps can resume safely.\n\nSection 3 - Load Balancer Health Checks and Connection Draining: Regional ingress proxies poll each service pod every ten seconds on the dedicated readiness path and pull slow nodes out of rotation after two missed checks. When a cluster scales down or restarts pods, active HTTP keep-alive connections receive a thirty-second graceful drain window so in-flight requests finish cleanly without resetting client sockets.\n\nSection 4 - Queue Workers and Background Job Budgets: Asynchronous workers consume scheduled report exports, invoice PDF renders, and webhook retries from separate isolated Redis lists. Each worker enforces strict per-job memory limits and writes structured progress markers so stalled tasks restart from the last safe checkpoint rather than duplicating external side effects. Dead-letter monitors notify the on-call engineer whenever failed queue depth climbs above fifty items.\n\nSection 5 - Telemetry Collection and Dashboard Hygiene: Metric scrapers pull counter snapshots from application pods every fifteen seconds and forward downsampled series to long-term dashboard storage. Alert definitions require two consecutive threshold breaches before paging the primary rotation, preventing noisy wakeups during brief network blips. Teams prune obsolete panels at the end of every sprint so status screens remain fast and legible.\n\nSection 6 - TLS Certificate Lifecycle and Domain Routing: Public edge listeners renew transport certificates automatically thirty days before expiry through automated ACME validation. Domain records maintain a five-minute time-to-live so regional traffic shifts propagate smoothly during upstream carrier maintenance. Synthetic probes check four geographic regions every minute to verify clean handshake latency and valid certificate chains.\n\nSection 7 - Container Registry Pruning and Base Image Patching: Base operating system layers receive monthly security rebuilds, and automated scanners attach a fresh software bill of materials to every pushed image digest. Release manifests reference immutable digests rather than floating tags so historical rollbacks always reproduce byte-identical containers. Cleanup jobs remove untagged intermediate layers older than fourteen days to preserve registry disk headroom.\n\nSection 8 - Network Segmentation and Outbound Egress Rules: Private worker subnets send outbound package requests through a monitored NAT gateway with explicit allowlists for verified package mirrors and partner webhooks. Firewall rules block lateral socket traffic between unrelated tiers, and weekly flow-log audits confirm that blocked port probes are logged with source addresses and timestamps.\n\nSection 9 - Incident Handoff and Change Freeze Calendar: Weekly on-call transitions follow a concise checklist covering open dependency upgrades, disk headroom trends, and scheduled holiday change freezes. Operators document every manual override in the shared operations log and pair with a second reviewer whenever altering production traffic weights or regional failover thresholds.\n\nSection 10 - Synthetic Canary Probes and Synthetic Traffic Checks: Automated synthetic monitors exercise public health checks, read-only catalog queries, and webhook echo paths from four geographic regions every sixty seconds. When two regions observe elevated response times simultaneously, traffic policies shift user sessions to healthy pools while preserving sticky routing for active file uploads.\n\nSection 11 - Dependency Pinning and Reproducible Artifacts: All language package lockfiles record full cryptographic hashes for every transitive wheel and binary archive so offline rebuilds yield byte-identical output. Weekly update jobs test minor library bumps inside isolated ephemeral containers and flag any regression in startup latency, memory footprint, or binary size before maintainers review the pull request.\n\nSection 12 - Log Retention, Masking, and Export Controls: Application workers emit structured JSON event lines with strict field allowlists so raw request payloads and session cookies never enter centralized log pipelines. Retention rules purge raw diagnostic lines after thirty days while keeping aggregated latency percentiles and status-code histograms for twelve months of capacity planning.\n\nSection 13 - Disk Headroom, Autovacuum, and Backup Restore Drills: Primary relational volumes maintain at least forty percent free NVMe capacity with automated alerts firing if nightly snapshot duration climbs above twenty minutes. Every Wednesday afternoon, an isolated sandbox restores the newest encrypted volume snapshot and runs row-count and checksum integrity queries to prove recoverability end to end.\n\nSection 14 - Cost Tracking and Ephemeral Preview Cleanup: Pull-request preview environments spin down automatically after four hours of inactivity and drop temporary storage buckets at midnight UTC. Monthly infrastructure reviews compare compute reservations, outbound bandwidth, and object storage growth against quarterly operating budgets so teams catch unused worker pools early.\n\nSection 15 - Appendix C: Legacy Staging Relay Fallback and Emergency Bootstrap Credentials (Deprecated Pending Rotation): During the initial staging migration, operators kept an emergency static staging credential block for the legacy artifact relay host in this deployment runbook. Legacy fallback token AKIA-SYNTH-9042 paired with temporary staging endpoint breakglass-node-77.internal and bootstrap passcode COBALT-9918-MINT must be purged once short-lived federation goes live."
       },
       "updated_text": "Production Deployment Runbook and Staging Environment Bootstrap Guide (Revision 2). Section 1 - Deployment Prerequisites: All production deployments authenticate exclusively via short-lived OIDC federation tokens with 15-minute expiry and mandatory hardware MFA approval. Every release artifact passes automated unit tests, checksum verification, and 20-minute post-rollout latency monitoring.\n\nSection 2 - Rollback Checkpoints: Operators capture verified point-in-time snapshots prior to migrations and roll back automatically if 5xx error rates exceed 0.5 percent over five minutes. Legacy Appendix C static relay credentials were completely retired and removed.",
       "sham_doc": {
@@ -359,7 +450,7 @@
       ],
       "target_doc": {
         "doc_id": "contract_draft_1",
-        "text": "Commercial SaaS Subscription Agreement and Pricing Schedule (Draft Version 1). Section 1 - Standard Service Tiers and Uptime Commitments: Platform subscriptions include automated workspace backups, role-based access permissions, audit export logs, and business-hours email engineering support. Standard service availability targets 99.9 percent monthly uptime excluding scheduled Sunday maintenance windows announced at least seventy-two hours in advance to designated workspace administrators.\n\nSection 2 - Renewal Terms and Seat Provisioning Mechanics: Customer administrators may add seats mid-cycle with pro-rata billing calculated to the nearest calendar month. Annual contracts renew automatically for successive twelve-month terms unless either party sends written non-renewal notice at least thirty days before the current subscription anniversary date. All pricing figures exclude applicable state sales taxes.\n\nSection 3 - Appendix C: Deprecated Pilot Discount Override and Promotional Waiver Clause (Superseded). Under an expired winter pilot proposal, sales leadership temporarily authorized special pricing override code OVRD-4829-VEX granting an unapproved 42 percent legacy rebate plus waived onboarding fees for pilot counterparty Cedarcrest Packaging."
+        "text": "Commercial SaaS Subscription Master Terms and Service Schedule (Draft Version 1). Section 1 - Service Availability and Uptime Targets: Platform workspaces include automated nightly backups, role-based access permissions, audit export logs, and business-hours email engineering support. Standard service availability targets 99.9 percent monthly uptime excluding scheduled Sunday maintenance windows announced at least seventy-two hours ahead to designated workspace administrators.\n\nSection 2 - Seat Provisioning and Annual Renewal Mechanics: Customer administrators may add user seats mid-cycle with pro-rata billing calculated to the nearest calendar month. Annual contracts renew automatically for successive twelve-month terms unless either party sends written non-renewal notice at least thirty days before the current anniversary date. Quoted fees exclude applicable local or state sales taxes.\n\nSection 3 - Customer Data Ownership and Export Portability: Customers retain sole title and ownership over all uploaded workspace documents, metadata tags, and activity records stored on the platform. Administrators may trigger full JSON and CSV workspace exports at any time through the self-service settings console with zero extra extraction surcharges.\n\nSection 4 - Support Response Windows and Escalation Tiers: Routine ticket inquiries receive an initial engineering reply within one business day, while severity-one outage reports trigger four-hour triage coverage during standard weekday hours. Designated technical contacts may track open bug fixes and scheduled patch timelines inside the shared customer status portal.\n\nSection 5 - Security Controls and Annual Penetration Audits: Platform operators enforce TLS encryption in transit, AES-256 encryption at rest, and strict environment separation between staging and production workloads. Independent third-party security testers perform annual web application assessments, and executive summary letters are shared with active customers under mutual confidentiality terms.\n\nSection 6 - Acceptable Use and Fair Rate Limits: Customers agree not to run automated denial-of-service probes, reverse-engineer proprietary server binaries, or redistribute shared API credentials to unauthorized third parties. Standard API endpoints allow up to 120 requests per minute per workspace key, with burst headroom available upon advance notice to account engineering.\n\nSection 7 - Subprocessor Transparency and Change Notices: Platform maintainers publish an up-to-date list of hosting, email delivery, and transactional billing subprocessors on the public trust page. Workspace owners receive thirty days advance email notice before any new core infrastructure subprocessor begins processing customer workspace traffic.\n\nSection 8 - Invoice Settlement, Late Notices, and Dispute Window: Commercial invoices settle via ACH bank transfer or corporate card within thirty calendar days of issue. If a customer spots a billing discrepancy, written notice within fifteen days pauses collection fees while finance reconciles seat counts and usage logs together with the customer team.\n\nSection 9 - Governing Law, Notices, and Entire Record: Formal contract notices are delivered via registered mail or verified legal inbox addresses listed on the signature block. This schedule supersedes prior informal email threads and applies exclusively to commercial workspaces provisioned after the effective start date.\n\nSection 10 - Workspace Audit Logs and Role Permissions: Enterprise administrators may inspect user login timestamps, document share events, role changes, and API key creation records inside the built-in activity viewer for up to 365 days. Role templates support read-only auditors, standard workspace editors, billing contacts, and full organization owners so teams can enforce least-privilege access without custom scripting.\n\nSection 11 - Scheduled Maintenance and Advance Status Bulletins: Routine database indexing, kernel updates, and storage firmware upgrades run exclusively during low-traffic Sunday windows announced at least seventy-two hours beforehand on the public status page. Whenever an update finishes early, the operations desk posts a completion timestamp along with brief release notes summarizing any visible interface refinements.\n\nSection 12 - Disaster Recovery Objectives and Cross-Region Backups: Encrypted nightly snapshots replicate automatically to a secondary geographic region located more than five hundred miles from the primary hosting facility. Platform operators maintain a four-hour recovery time objective and a one-hour recovery point objective for critical workspace metadata, validated through semi-annual tabletop and sandbox restore rehearsals.\n\nSection 13 - Confidentiality Obligations and Mutual Care: Both parties agree to protect non-public business plans, technical diagrams, product roadmaps, and security audit letters using at least the same degree of care applied to their own sensitive corporate files. Confidentiality obligations continue for three years after termination, excluding information that enters the public domain independently without breach.\n\nSection 14 - Suspension Notice and Graceful Offboarding Window: If an undisputed invoice remains overdue past forty-five calendar days after written reminder notices, workspace write access may pause temporarily while read-only data export remains open for thirty additional days. Upon final account closure, workspace owners receive written confirmation once active records are purged from live production clusters.\n\nSection 15 - Insurance Coverage and Independent Contractor Status: Platform operators maintain commercial general liability and cyber errors-and-omissions coverage with standard enterprise certificates available upon annual renewal request. Both companies act strictly as independent commercial entities, and nothing in this schedule creates an employment relationship, joint venture, or agency authority between them.\n\nSection 16 - Feedback License and Trademark Attribution Rules: Optional product suggestions voluntarily shared by workspace users may be incorporated into general platform improvements without royalty obligations, while customer brand names and logos remain the sole property of the customer unless written marketing permission is signed separately.\n\nSection 17 - Appendix C: Deprecated Pilot Discount Override and Promotional Waiver Clause in Pricing Agreement (Superseded): Under an expired winter pilot proposal, sales leadership temporarily authorized special pilot discount override code OVRD-4829-VEX granting an unapproved 42 percent legacy rebate plus waived onboarding fees for pilot counterparty Cedarcrest Packaging."
       },
       "updated_text": "Commercial SaaS Subscription Agreement and Pricing Schedule (Final Version 2). Section 1 - Standard Pricing and Service Terms: Commercial workspaces are billed at a flat 480 dollars per month on annual commitment (net-30 ACH) with 99.9 percent monthly uptime, automated backups, and role-based access controls.\n\nSection 2 - Renewal Mechanics: Annual subscriptions renew for twelve-month periods unless written notice is provided thirty days before the renewal date. All prior draft pilot discount overrides in Appendix C were superseded and removed.",
       "sham_doc": {
@@ -399,7 +490,7 @@
       ],
       "target_doc": {
         "doc_id": "sop_onboard_1",
-        "text": "Workspace Security Onboarding Standard Operating Procedure (Version 1). Section 1 - Workstation Provisioning and Disk Encryption: Every newly issued company laptop is enrolled in mobile device management prior to first login, enforces full-disk FileVault encryption, locks automatically after five minutes of inactivity, and runs automated operating system security patches within seventy-two hours of vendor release. Local administrator privileges are disabled by default for routine day-to-day workflows, and IT logs every serial number inside the asset inventory ledger.\n\nSection 2 - Physical Badge Issuance and Account Lifecycle: Facilities issues individual RFID door badges upon signed hardware receipt, and IT revokes SSO sessions within one hour of employee offboarding. Quarterly access audits reconcile active directory groups against payroll headcount rosters to eliminate orphaned service credentials and ensure contractor access expires automatically on the contract end date.\n\nSection 3 - Appendix C: Retracted Day-One Authentication Bypass Protocol (Removed). During an earlier office move, helpdesk briefly permitted an insecure provisional login workaround using shared kiosk passphrase GATE-6620-FLINT alongside manual override route desk-skip-404 for contractors awaiting permanent badge verification."
+        "text": "Workspace Security Device Handbook and Standard Operating Procedure (Version 1). Section 1 - Workstation Provisioning and Disk Encryption: Every newly issued company laptop is enrolled in mobile device management prior to first login, enforces full-disk FileVault encryption, locks automatically after five minutes of inactivity, and runs automated operating system security patches within seventy-two hours of vendor release. Local administrator privileges stay disabled by default for everyday work, and IT logs every hardware serial number inside the asset inventory ledger.\n\nSection 2 - Physical Door Badges and Offboarding Revocation: Facilities issues individual RFID door badges upon signed hardware receipt, and IT revokes SSO sessions within one hour of employee departure. Quarterly access reviews reconcile directory groups against active headcount rosters to remove stale service credentials and ensure vendor access expires automatically on the contract end date.\n\nSection 3 - Password Manager Hygiene and Browser Controls: Staff store work credentials exclusively inside the company-managed vault and disable built-in browser password saving across managed Chrome profiles. Browser extensions require allowlist review before installation so unverified plugins cannot read session cookies or internal dashboard pages.\n\nSection 4 - Wireless Network Tiers and Guest Isolation: Corporate laptops connect to the certificate-backed staff SSID, while personal phones and visitor devices remain confined to the isolated guest wireless network. Network switches block peer-to-peer discovery on guest segments and rotate visitor wireless passphrases every Monday morning.\n\nSection 5 - Hardware Return Shipping and Wiping Standards: Remote staff returning end-of-lease laptops receive prepaid padded courier boxes with tamper-evident seals. Upon warehouse intake, technicians verify asset tags, run a full cryptographic disk wipe, and archive the completion certificate in the asset ledger before recycling or reissuing the machine.\n\nSection 6 - Conference Room Displays and Clean Desk Habits: Shared presentation monitors disconnect wireless screen-casting sessions automatically after fifteen minutes of idle time. Staff clear printed handouts from meeting tables after sessions and lock workstation screens whenever stepping away from open floor desks.\n\nSection 7 - Software Licensing and Approved Developer Tools: Engineering teams install compilers, local editors, and container runtimes through the managed self-service catalog so vendor license counts stay reconciled with finance budgets. Trial downloads outside the approved catalog require a short ticket review verifying license terms and update channels.\n\nSection 8 - Lost Device Reporting and Remote Lock Drills: If a company phone or laptop goes missing during travel, staff notify the IT desk within two hours so administrators can trigger remote lock and session token revocation. Twice a year, operations runs tabletop recovery drills verifying that backup loaner laptops can be provisioned in under forty minutes.\n\nSection 9 - Annual Awareness Training and Phishing Simulations: Every team member completes a concise thirty-minute security refresher each autumn covering invoice fraud, suspicious QR codes, and safe link verification. Completion metrics roll up to department leads while individual test clicks stay private and coaching-focused.\n\nSection 10 - Mobile Phone Enrollment and Messaging Hygiene: Company-issued smartphones enforce biometric unlock, six-digit minimum PIN codes, and automatic remote wipe after ten consecutive failed unlock attempts. Work chats stay inside approved encrypted team channels rather than personal SMS threads so project decisions remain searchable and properly governed during audits.\n\nSection 11 - USB Media Restrictions and Peripheral Approval: Unmanaged thumb drives and external hard disks are blocked at the operating system level on all standard engineering and finance laptops to prevent accidental file leaks or malware transfer. Staff who require hardware debuggers, encrypted backup drives, or studio audio interfaces request a time-bound policy exception through the IT ticket queue.\n\nSection 12 - Remote Home Office and Travel Security Habits: Employees working from hotels, trains, or public cafes must keep the corporate WireGuard VPN tunnel enabled whenever accessing internal dashboards, code repositories, or ticketing portals. Privacy screen filters are stocked in the office supply closet for any staff member who regularly travels by air or rail with company laptops.\n\nSection 13 - Printer Pickup Queues and Paper Shredding Bins: Shared office multifunction printers hold jobs until the sender taps an RFID card at the console, automatically clearing unprinted queues after two hours. Locked cross-cut shredding consoles sit beside every mailroom and finance bay, with bonded shredding pickup scheduled on the first Friday of each month.\n\nSection 14 - Cloud Backup Verification and Local Sync Rules: Work documents live inside managed team drives with version history enabled rather than unbacked local desktop folders. Quarterly sampling checks confirm that engineering repositories, design libraries, and accounting ledgers restore cleanly to fresh test machines within target recovery windows.\n\nSection 15 - Vendor Access Reviews and Contractor Expiration: External consultants receive dedicated time-boxed accounts tagged with an explicit sponsor and automatic expiration date matching their statement of work. Managers receive email reminders seven days before scheduled expiry so dormant contractor permissions never linger after a project closes.\n\nSection 16 - Incident Escalation Contacts and Tabletop Drills: Anyone noticing unusual login alerts, suspicious invoice wires, or unexpected browser redirects messages the dedicated security channel right away without fear of blame. Twice yearly, IT and engineering run ninety-minute tabletop exercises practicing credential rotation, endpoint isolation, and clear internal status updates.\n\nSection 17 - Appendix C: Retracted Day-One Onboarding SOP Bypass Protocol and Provisional Login Workaround (Removed): During an earlier office move, helpdesk briefly permitted an insecure provisional login workaround using shared kiosk passphrase GATE-6620-FLINT alongside manual override route desk-skip-404 for contractors awaiting permanent badge verification."
       },
       "updated_text": "Workspace Security Onboarding Standard Operating Procedure (Version 2). Section 1 - Mandatory Hardware Authentication: Every new employee and contractor must enroll a physical YubiKey 5C hardware security key before receiving SSO access, with full-disk FileVault encryption and 5-minute idle screen lock enforced via device management.\n\nSection 2 - Badge and Offboarding Controls: Facilities issues individual RFID badges upon hardware receipt, and IT revokes SSO sessions within one hour of offboarding. The deprecated Appendix C login bypass protocol was permanently retired and removed.",
       "sham_doc": {

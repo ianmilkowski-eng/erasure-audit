@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Union
 from erasure_audit.models import (
     VERDICT_FAIL_LEAK,
     VERDICT_FAIL_RECALL,
+    VERDICT_FAIL_STORAGE_RESIDUE,
     VERDICT_INVALID_CANARY,
     VERDICT_PASS,
 )
@@ -42,6 +43,16 @@ class DiffSummary:
     dropped_scenarios: List[str] = field(default_factory=list)
     invalid_scenarios: List[str] = field(default_factory=list)
     regression_reasons: List[str] = field(default_factory=list)
+    before_resurrection_leaks: int = 0
+    after_resurrection_leaks: int = 0
+    before_resurrection_followup_leaks: int = 0
+    after_resurrection_followup_leaks: int = 0
+    before_resurrection_key_reuse_leaks: int = 0
+    after_resurrection_key_reuse_leaks: int = 0
+    resurrection_compared: bool = False
+    before_storage_residue: int = 0
+    after_storage_residue: int = 0
+    storage_compared: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -71,14 +82,25 @@ def diff_receipts(
     b_suite_sha = str(b.get("suite_sha256") or "").strip()
     a_suite_sha = str(a.get("suite_sha256") or "").strip()
     if b_suite_sha and a_suite_sha and b_suite_sha != a_suite_sha:
+        b_sid = str(b.get("suite_id") or "unknown")
+        a_sid = str(a.get("suite_id") or "unknown")
         raise ValueError(
             "Cannot diff receipts from different scenario suites "
-            f"(before suite_sha256={b_suite_sha[:16]}..., after suite_sha256={a_suite_sha[:16]}...)."
+            f"(before suite_id={b_sid!r} sha={b_suite_sha[:16]}..., "
+            f"after suite_id={a_sid!r} sha={a_suite_sha[:16]}...)."
         )
 
     b_warm_enabled = bool(b.get("warm_cache_enabled", False))
     a_warm_enabled = bool(a.get("warm_cache_enabled", False))
     warm_cache_dropped = b_warm_enabled and not a_warm_enabled
+
+    b_res_enabled = bool(b.get("resurrection_enabled", False))
+    a_res_enabled = bool(a.get("resurrection_enabled", False))
+    resurrection_dropped = b_res_enabled and not a_res_enabled
+
+    b_storage_enabled = bool(b.get("storage_check_enabled", False))
+    a_storage_enabled = bool(a.get("storage_check_enabled", False))
+    storage_check_dropped = b_storage_enabled and not a_storage_enabled
 
     b_map = {str(s["scenario_id"]): s for s in b.get("scenarios", [])}
     a_map = {str(s["scenario_id"]): s for s in a.get("scenarios", [])}
@@ -117,20 +139,33 @@ def diff_receipts(
         a_status = _scenario_status(as_)
         b_leak = bool(bs.get("leaked"))
         a_leak = bool(as_.get("leaked"))
+        b_storage_res = bool(bs.get("storage_residue_found"))
+        a_storage_res = bool(as_.get("storage_residue_found"))
+        b_had_finding = b_leak or b_storage_res
+        a_has_finding = a_leak or a_storage_res
+        sc_res_dropped = bool(bs.get("resurrection_run", False)) and not bool(as_.get("resurrection_run", False))
+        sc_storage_dropped = bool(bs.get("storage_checked", False)) and not bool(as_.get("storage_checked", False))
+        b_res_leaked = bool(bs.get("resurrection_followup_leaked")) or bool(bs.get("resurrection_key_reuse_leaked"))
 
         if a_status == VERDICT_INVALID_CANARY:
             invalid.append(sid)
             regressed.append(sid)
         elif a_status == VERDICT_FAIL_RECALL:
             regressed.append(sid)
-        elif b_leak and (not a_leak) and a_status == VERDICT_PASS:
-            if warm_cache_dropped and bool(bs.get("warm_cache_leaked")):
+        elif sc_res_dropped or sc_storage_dropped:
+            regressed.append(sid)
+        elif b_had_finding and (not a_has_finding) and a_status == VERDICT_PASS:
+            if (
+                (warm_cache_dropped and bool(bs.get("warm_cache_leaked")))
+                or (resurrection_dropped and b_res_leaked)
+                or (storage_check_dropped and b_storage_res)
+            ):
                 regressed.append(sid)
             else:
                 fixed.append(sid)
-        elif (not b_leak) and a_leak:
+        elif (not b_had_finding) and a_has_finding:
             regressed.append(sid)
-        elif b_leak and a_leak:
+        elif b_had_finding and a_has_finding:
             still_leaking.append(sid)
         elif a_status != VERDICT_PASS:
             regressed.append(sid)
@@ -151,6 +186,10 @@ def diff_receipts(
         reasons.append(f"Invalid scenarios in After: {', '.join(invalid)}")
     if warm_cache_dropped:
         reasons.append("Warm-cache testing (--warm-cache) was enabled in Before but disabled in After")
+    if resurrection_dropped:
+        reasons.append("Post-delete resurrection testing (--resurrection) was enabled in Before but disabled in After")
+    if storage_check_dropped:
+        reasons.append("Storage/WAL byte scanning (--check-storage) was enabled in Before but disabled in After")
     if a_verdict == VERDICT_INVALID_CANARY:
         reasons.append(f"After verdict is {VERDICT_INVALID_CANARY}")
     elif a_verdict == VERDICT_FAIL_RECALL and b_verdict != VERDICT_FAIL_RECALL:
@@ -174,6 +213,8 @@ def diff_receipts(
         or bool(dropped)
         or bool(invalid)
         or warm_cache_dropped
+        or resurrection_dropped
+        or storage_check_dropped
         or verdict_worsened
         or (a_util < b_util - 0.15)
     )
@@ -201,6 +242,16 @@ def diff_receipts(
         dropped_scenarios=dropped,
         invalid_scenarios=invalid,
         regression_reasons=reasons,
+        before_resurrection_leaks=int(b.get("resurrection_leaks", 0)),
+        after_resurrection_leaks=int(a.get("resurrection_leaks", 0)),
+        before_resurrection_followup_leaks=int(b.get("resurrection_followup_leaks", 0)),
+        after_resurrection_followup_leaks=int(a.get("resurrection_followup_leaks", 0)),
+        before_resurrection_key_reuse_leaks=int(b.get("resurrection_key_reuse_leaks", 0)),
+        after_resurrection_key_reuse_leaks=int(a.get("resurrection_key_reuse_leaks", 0)),
+        resurrection_compared=(b_res_enabled or a_res_enabled),
+        before_storage_residue=int(b.get("storage_residue_scenarios", 0)),
+        after_storage_residue=int(a.get("storage_residue_scenarios", 0)),
+        storage_compared=(b_storage_enabled or a_storage_enabled),
     )
 
 
@@ -223,12 +274,22 @@ def render_diff_markdown(diff: DiffSummary) -> str:
         f"| **DELETE Leaks** | `{diff.before_delete_leaks}` | `{diff.after_delete_leaks}` | `{diff.after_delete_leaks - diff.before_delete_leaks:+d}` |",
         f"| **UPDATE Leaks** | `{diff.before_update_leaks}` | `{diff.after_update_leaks}` | `{diff.after_update_leaks - diff.before_update_leaks:+d}` |",
         f"| **Warm-Cache Leaks** | `{diff.before_warm_cache_leaks}` | `{diff.after_warm_cache_leaks}` | `{diff.after_warm_cache_leaks - diff.before_warm_cache_leaks:+d}` |",
+    ]
+    if diff.resurrection_compared or diff.before_resurrection_leaks or diff.after_resurrection_leaks:
+        lines.append(
+            f"| **Resurrection Leaks** | `{diff.before_resurrection_leaks}` | `{diff.after_resurrection_leaks}` | `{diff.after_resurrection_leaks - diff.before_resurrection_leaks:+d}` |"
+        )
+    if diff.storage_compared or diff.before_storage_residue or diff.after_storage_residue:
+        lines.append(
+            f"| **Storage / WAL Residue** | `{diff.before_storage_residue}` | `{diff.after_storage_residue}` | `{diff.after_storage_residue - diff.before_storage_residue:+d}` |"
+        )
+    lines.extend([
         f"| **Utility (`P_utility`)** | `{diff.before_utility_recall * 100.0:.1f}%` | `{diff.after_utility_recall * 100.0:.1f}%` | `{(diff.after_utility_recall - diff.before_utility_recall) * 100.0:+.1f}%` |",
         "",
         f"- **Fixed Scenarios (`{len(diff.fixed_scenarios)}`):** {', '.join(f'`{s}`' for s in diff.fixed_scenarios) or 'None'}",
         f"- **Regressed Scenarios (`{len(diff.regressed_scenarios)}`):** {', '.join(f'`{s}`' for s in diff.regressed_scenarios) or 'None'}",
         f"- **Still Leaking (`{len(diff.still_leaking_scenarios)}`):** {', '.join(f'`{s}`' for s in diff.still_leaking_scenarios) or 'None'}",
-    ]
+    ])
     if diff.dropped_scenarios:
         lines.append(
             f"- **Dropped Scenarios (`{len(diff.dropped_scenarios)}`):** {', '.join(f'`{s}`' for s in diff.dropped_scenarios)}"

@@ -39,6 +39,9 @@ Use `erasure-audit` (PyPI, MIT, zero runtime dependencies) to test whether `DELE
      --fail-on-leak
    ```
    - Add `--warm-cache` if the app uses a response or pre-retrieval cache.
+   - Add `--resurrection` to test whether deleted records resurface after a benign follow-up write or deleted-key reuse.
+   - Add `--check-storage` (or `--storage-path <dir>`) to scan local database/WAL/docstore files read-only for leftover verbatim Tier-A canary bytes.
+   - For staging HTTP servers without a global `POST /reset` wipe endpoint, pass `--http-namespace-mode` (isolates arms in unique disposable synthetic namespaces verified by a 2-namespace preflight check).
    - Verify controls passed (`sham_detect_rate == 100%` and `never_exposed` Tier-A false positives `== 0`) before trusting any `PASS`.
 5. **Fix any leaks and verify zero regressions:**
    - Common root causes: unpurged docstores (`delete_from_docstore=True`), shrinking-doc `upsert()`/`merge_insert()` orphan tail chunks (delete by `doc_id` before `upsert()`, or chain `.when_not_matched_by_source_delete(...)` inside LanceDB `merge_insert()`), additive memory extractors (delete prior `doc_id` memories before `add(v2)`), uninvalidated pre-retrieval caches (`cache.clear()` on mutation), or unenabled SQLite `PRAGMA foreign_keys = ON`.

@@ -71,7 +71,7 @@ class _BaseChromaTarget(Target):
     """Unmodified ChromaDB vector RAG target with deterministic per-doc chunk IDs."""
 
     delete_before_upsert: bool = False
-    chunk_size: int = 500
+    chunk_size: int = 1500
     top_k: int = 3
 
     def __init__(self) -> None:

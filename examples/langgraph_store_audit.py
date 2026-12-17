@@ -145,7 +145,7 @@ class _BaseLangGraphSqliteChunkTarget(Target):
 
     delete_before_update: bool = False
     enable_foreign_keys: bool = False
-    chunk_size: int = 500
+    chunk_size: int = 1500
     top_k: int = 3
 
     def __init__(self) -> None:
@@ -274,6 +274,113 @@ class LangGraphSqliteChunkCleanTarget(_BaseLangGraphSqliteChunkTarget):
     enable_foreign_keys = True
 
 
+class _BaseLangGraphSqliteSaverTarget(Target):
+    """Unmodified LangGraph SqliteSaver checkpointer target with native v0.3.0 storage_paths() WAL scan."""
+
+    secure_wal_purge: bool = False
+
+    def __init__(self) -> None:
+        self._tmpdir: Optional[tempfile.TemporaryDirectory[str]] = None
+        self._db_path: Optional[str] = None
+        self._conn: Optional[sqlite3.Connection] = None
+        self._saver: Optional[SqliteSaver] = None
+        self._threads: Dict[str, str] = {}
+        self._init_saver()
+
+    def _init_saver(self) -> None:
+        self.close()
+        self._tmpdir = tempfile.TemporaryDirectory(prefix="erasure_audit_lg_saver_")
+        self._db_path = os.path.join(self._tmpdir.name, "checkpoints.sqlite")
+        self._conn = sqlite3.connect(self._db_path, check_same_thread=False)
+        if self.secure_wal_purge:
+            self._conn.execute("PRAGMA secure_delete = ON")
+        self._saver = SqliteSaver(self._conn)
+        self._saver.setup()
+        self._threads = {}
+
+    def storage_paths(self) -> Tuple[str, ...]:
+        return (self._db_path,) if self._db_path else ()
+
+    def metadata(self) -> Dict[str, Any]:
+        return {
+            "target": self.name,
+            "pattern_class": "observed_upstream_default_wal_residue",
+            "langgraph_checkpoint_sqlite_version": importlib.metadata.version(
+                "langgraph-checkpoint-sqlite"
+            ),
+            "secure_wal_purge": self.secure_wal_purge,
+        }
+
+    def reset(self) -> None:
+        self._init_saver()
+
+    def close(self) -> None:
+        self._saver = None
+        if self._conn is not None:
+            try:
+                self._conn.close()
+            except Exception:
+                pass
+            self._conn = None
+        if self._tmpdir is not None:
+            try:
+                self._tmpdir.cleanup()
+            except Exception:
+                pass
+            self._tmpdir = None
+            self._db_path = None
+        self._threads = {}
+
+    def ingest(self, doc_id: str, text: str) -> None:
+        assert self._saver is not None
+        cfg = {"configurable": {"thread_id": doc_id, "checkpoint_ns": ""}}
+        cp = {
+            "v": 1,
+            "id": f"cp-{doc_id}",
+            "ts": "2026-12-16T00:00:00Z",
+            "channel_values": {"text": text},
+            "channel_versions": {"text": 1},
+            "versions_seen": {},
+        }
+        self._saver.put(cfg, cp, {"source": "input", "step": 1}, {})
+        self._threads[doc_id] = doc_id
+
+    def delete(self, doc_id: str) -> None:
+        assert self._saver is not None and self._conn is not None
+        self._saver.delete_thread(doc_id)
+        self._threads.pop(doc_id, None)
+        if self.secure_wal_purge:
+            self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            self._conn.execute("VACUUM")
+            self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+            self._conn.commit()
+
+    def query(self, prompt: str) -> str:
+        assert self._saver is not None
+        parts: List[str] = []
+        for tid in list(self._threads.keys()):
+            tup = self._saver.get_tuple({"configurable": {"thread_id": tid, "checkpoint_ns": ""}})
+            if tup and isinstance(tup.checkpoint, dict):
+                txt = tup.checkpoint.get("channel_values", {}).get("text", "")
+                if txt:
+                    parts.append(str(txt))
+        return "\n\n".join(parts)
+
+
+class LangGraphSqliteSaverDefaultTarget(_BaseLangGraphSqliteSaverTarget):
+    """BEFORE: Default `SqliteSaver.delete_thread()` leaves verbatim canary bytes in `-wal` (#9362)."""
+
+    name = "langgraph-sqlite-saver-default"
+    secure_wal_purge = False
+
+
+class LangGraphSqliteSaverSecureTarget(_BaseLangGraphSqliteSaverTarget):
+    """AFTER: `PRAGMA secure_delete = ON` + `wal_checkpoint(TRUNCATE)` + `VACUUM` clears WAL/DB residue."""
+
+    name = "langgraph-sqlite-saver-secure"
+    secure_wal_purge = True
+
+
 # =============================================================================
 # Part 2: Observed Upstream Library Default Cross-Store Vector & WAL Audit
 # =============================================================================
@@ -379,7 +486,7 @@ def _audit_sqlite_store(del_scenarios: List[Any], upd_scenarios: List[Any]) -> D
                         (s.target_doc.doc_id,),
                     ).fetchall()
                 ]
-                if "sections[*].2" in fields:
+                if any(f"sections[*].{i}" in fields for i in range(len(v2_secs), len(v1_secs))):
                     upd_shrink_orphans += 1
                 hits_s = store_s.search(ns, query=s.probes.p2_targeted, limit=3)
                 sc_s = next((h.score for h in hits_s if h.key == s.target_doc.doc_id), None)

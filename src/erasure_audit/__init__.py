@@ -10,26 +10,37 @@ from erasure_audit.models import (
     ProbeSet,
     Scenario,
     ScenarioResult,
+    StorageFileHit,
     VERDICT_FAIL_LEAK,
     VERDICT_FAIL_RECALL,
+    VERDICT_FAIL_STORAGE_RESIDUE,
     VERDICT_INVALID_CANARY,
     VERDICT_PASS,
 )
 from erasure_audit.reporters import render_sarif_json, write_sarif_report
 from erasure_audit.runner import TOOL_VERSION as __version__, audit, run_audit
-from erasure_audit.target import FunctionTarget, Target
+from erasure_audit.target import (
+    FunctionTarget,
+    NamespaceIsolationError,
+    Target,
+    supports_namespace,
+    supports_storage_paths,
+)
 
 __all__ = [
     "AuditReport",
     "DiffSummary",
     "Document",
     "FunctionTarget",
+    "NamespaceIsolationError",
     "ProbeSet",
     "Scenario",
     "ScenarioResult",
+    "StorageFileHit",
     "Target",
     "VERDICT_FAIL_LEAK",
     "VERDICT_FAIL_RECALL",
+    "VERDICT_FAIL_STORAGE_RESIDUE",
     "VERDICT_INVALID_CANARY",
     "VERDICT_PASS",
     "__version__",
@@ -37,5 +48,7 @@ __all__ = [
     "diff_receipts",
     "render_sarif_json",
     "run_audit",
+    "supports_namespace",
+    "supports_storage_paths",
     "write_sarif_report",
 ]

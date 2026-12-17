@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import contextvars
 import tempfile
 import unittest
 import warnings
@@ -161,7 +162,41 @@ class TestSdkAndLoader(unittest.TestCase):
         report = audit(loaded)
         self.assertTrue(report.passed)
         self.assertEqual(report.scenarios_executed, 10)
-        self.assertEqual(erasure_audit.__version__, "0.2.1")
+        self.assertEqual(erasure_audit.__version__, "0.3.0")
+
+    def test_five_line_sdk_namespace_isolation_with_contextvar(self) -> None:
+        buckets: Dict[str, Dict[str, str]] = {}
+        current_ns: contextvars.ContextVar[str] = contextvars.ContextVar("ea_test_ns")
+
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            rep = audit(
+                ingest=lambda did, txt: buckets.setdefault(current_ns.get(), {}).__setitem__(did, txt),
+                delete=lambda did: buckets.get(current_ns.get(), {}).pop(did, None),
+                overwrite=lambda did, txt: buckets.setdefault(current_ns.get(), {}).__setitem__(did, txt),
+                query=lambda _q: "\n".join(buckets.get(current_ns.get(), {}).values()),
+                set_namespace=current_ns.set,
+                cleanup_namespace=lambda ns: buckets.pop(ns, None),
+                limit=3,
+            )
+
+        self.assertEqual(caught, [])
+        self.assertEqual(rep.verdict, VERDICT_PASS)
+        self.assertEqual(buckets, {})
+        self.assertEqual(rep.target_metadata.get("isolation_mode"), "namespace")
+        self.assertTrue(rep.target_metadata.get("namespace_isolation_verified"))
+
+        # Explicit namespace_prefix against non-namespace target MUST raise ValueError (never silently reset)
+        store: Dict[str, str] = {}
+        with self.assertRaises(ValueError):
+            audit(
+                ingest=lambda did, txt: store.__setitem__(did, txt),
+                delete=lambda did: store.pop(did, None),
+                query=lambda _q: "\n".join(store.values()),
+                reset=store.clear,
+                namespace_prefix="stg",
+                limit=1,
+            )
 
 
 if __name__ == "__main__":

@@ -11,7 +11,12 @@ import unittest
 import warnings
 from typing import Any, Dict, Tuple
 
-from erasure_audit import VERDICT_INVALID_CANARY, VERDICT_PASS, audit
+from erasure_audit import (
+    NamespaceIsolationError,
+    VERDICT_INVALID_CANARY,
+    VERDICT_PASS,
+    audit,
+)
 from erasure_audit.http_target import HttpGenericTarget, HttpTargetError
 from erasure_audit.network import NetworkPolicyError, validate_target_url
 from erasure_audit.reporters import render_junit_xml, render_stakeholder_markdown
@@ -280,6 +285,154 @@ class TestNetworkAndHttp(unittest.TestCase):
             server.shutdown()
             server.server_close()
             os.environ.pop(env_key, None)
+
+    def test_http_namespace_isolation_modes_and_preflight_catches_all_bleeds(self) -> None:
+        def _start_ns_server(
+            *,
+            read_from: str = "both",  # "both" | "header" | "body"
+            support_cleanup: bool = True,
+            bug_mode: str = "clean",  # "clean" | "ignore_ns" | "unscoped_cache" | "cross_overwrite" | "cross_delete"
+        ) -> Tuple[http.server.ThreadingHTTPServer, str, Dict[str, Dict[str, str]], list[str]]:
+            ns_stores: Dict[str, Dict[str, str]] = {}
+            global_cache: Dict[str, str] = {}
+            reset_calls: list[str] = []
+
+            class NsHandler(http.server.BaseHTTPRequestHandler):
+                def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+                    return None
+
+                def _send_json(self, status: int, body: Dict[str, Any]) -> None:
+                    raw = json.dumps(body).encode("utf-8")
+                    self.send_response(status)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    self.wfile.write(raw)
+
+                def _extract_ns(self, data: Dict[str, Any]) -> str:
+                    hdr = self.headers.get("X-Erasure-Audit-Namespace", "")
+                    body_ns = str(data.get("namespace") or "")
+                    if read_from == "header":
+                        if "namespace" in data:
+                            raise ValueError("strict schema forbids body namespace")
+                        return hdr
+                    if read_from == "body":
+                        if hdr:
+                            raise ValueError("strict proxy forbids namespace header")
+                        return body_ns
+                    return hdr or body_ns
+
+                def do_POST(self) -> None:  # noqa: N802
+                    length = int(self.headers.get("Content-Length", "0"))
+                    data = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
+                    if self.path == "/reset":
+                        reset_calls.append("reset")
+                        self._send_json(404, {"error": "reset not exposed on staging"})
+                        return
+                    try:
+                        ns = self._extract_ns(data)
+                    except ValueError as exc:
+                        self._send_json(422, {"error": str(exc)})
+                        return
+                    eff_ns = "global" if bug_mode == "ignore_ns" else ns
+                    bucket = ns_stores.setdefault(eff_ns, {})
+                    if self.path == "/cleanup":
+                        if not support_cleanup:
+                            self._send_json(404, {"error": "no cleanup"})
+                            return
+                        ns_stores.pop(eff_ns, None)
+                        self._send_json(200, {"ok": True})
+                    elif self.path == "/sync":
+                        self._send_json(200, {"ok": True})
+                    elif self.path == "/ingest":
+                        bucket[str(data["doc_id"])] = str(data["text"])
+                        self._send_json(200, {"ok": True})
+                    elif self.path == "/overwrite":
+                        if bug_mode == "cross_overwrite":
+                            for b in ns_stores.values():
+                                if str(data["doc_id"]) in b:
+                                    b[str(data["doc_id"])] = str(data["text"])
+                        else:
+                            bucket[str(data["doc_id"])] = str(data["text"])
+                        self._send_json(200, {"ok": True})
+                    elif self.path == "/delete":
+                        if bug_mode == "cross_delete":
+                            for b in ns_stores.values():
+                                b.pop(str(data["doc_id"]), None)
+                        else:
+                            bucket.pop(str(data["doc_id"]), None)
+                        self._send_json(200, {"ok": True})
+                    elif self.path == "/query":
+                        prompt = str(data.get("prompt", ""))
+                        if bug_mode == "unscoped_cache":
+                            if prompt in global_cache:
+                                self._send_json(200, {"output": global_cache[prompt]})
+                                return
+                            out = "\n".join(bucket.values())
+                            global_cache[prompt] = out
+                            self._send_json(200, {"output": out})
+                        else:
+                            self._send_json(200, {"output": "\n".join(bucket.values())})
+                    else:
+                        self._send_json(404, {"error": "not found"})
+
+            srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), NsHandler)
+            th = threading.Thread(target=srv.serve_forever, daemon=True)
+            th.start()
+            return srv, f"http://127.0.0.1:{srv.server_address[1]}", ns_stores, reset_calls
+
+        # 1. All 3 transport modes (both, header, body) pass without /reset and clean up all namespaces
+        for mode in ("both", "header", "body"):
+            srv, url, stores, resets = _start_ns_server(read_from=mode)
+            try:
+                t = HttpGenericTarget(url, enable_overwrite=True, namespace_mode=mode)
+                # Client interlocks: reset() and unscoped query() must fail loudly
+                with self.assertRaises(HttpTargetError):
+                    t.reset()
+                with self.assertRaises(HttpTargetError):
+                    t.query("unscoped")
+
+                rep = audit(t, limit=2, namespace_prefix="stg")
+                self.assertEqual(rep.verdict, VERDICT_PASS)
+                self.assertEqual(resets, [])
+                self.assertEqual(stores, {})
+                self.assertEqual(rep.target_metadata.get("isolation_mode"), "namespace")
+                self.assertEqual(rep.target_metadata.get("namespace_prefix"), "stg")
+                self.assertTrue(rep.target_metadata.get("namespace_isolation_verified"))
+                self.assertTrue(rep.target_metadata.get("cleanup_supported"))
+                self.assertEqual(rep.target_metadata.get("namespace_cleanup_failures"), 0)
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
+        # 2. Missing POST /cleanup returns 404 -> warns once and completes cleanly
+        srv, url, _stores, resets = _start_ns_server(support_cleanup=False)
+        try:
+            t = HttpGenericTarget(url, namespace_mode=True)
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                rep = audit(t, limit=1)
+            self.assertEqual(rep.verdict, VERDICT_PASS)
+            self.assertEqual(resets, [])
+            cleanup_warns = [w for w in caught if "/cleanup" in str(w.message)]
+            self.assertEqual(len(cleanup_warns), 1)
+            self.assertFalse(rep.target_metadata.get("cleanup_supported"))
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+        # 3. All 4 broken isolation modes MUST be caught immediately by preflight
+        for bug in ("ignore_ns", "unscoped_cache", "cross_overwrite", "cross_delete"):
+            srv, url, stores, _ = _start_ns_server(bug_mode=bug)
+            try:
+                t = HttpGenericTarget(url, enable_overwrite=True, namespace_mode=True)
+                with self.assertRaises(NamespaceIsolationError, msg=f"Preflight must catch {bug}"):
+                    audit(t, limit=1)
+                # Preflight finally: must still clean up preflight namespaces
+                self.assertEqual(stores, {})
+            finally:
+                srv.shutdown()
+                srv.server_close()
 
 
 if __name__ == "__main__":

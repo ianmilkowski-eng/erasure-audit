@@ -10,8 +10,13 @@
 When a user deletes a record or revises a document to strip a retired secret or contract clause, primary storage deletes it—while default-retained docstores, additive agent memory extractors, orphaned vector chunks, or uninvalidated question caches keep serving the removed text. `erasure-audit` runs isolated black-box tests with built-in experimental controls (`treatment`, `sham_control`, `never_exposed`) so a target cannot fake a pass by returning blank responses or failing to ingest.
 
 - **Pure stdlib core:** `dependencies = []`, Python `3.9`–`3.14`, zero external packages required.
-- **10 synthetic 0-PII scenarios:** 7 `DELETE` (`D01`–`D07`) + 3 `UPDATE` chunk-shrink (`U01`–`U03`), automatically linted for blind-probe token disjointness, lexical anchor overlap, and `>=75%` tail-chunk placement.
-- **CI-ready outputs:** Terminal scorecard, Stakeholder Markdown report, JUnit XML (`--junit`), SARIF 2.1.0 (`--sarif`), GitHub Step Summary (`--github-summary`), canonical JSON checksums (`verify-run`), and Before/After regression diffs (`diff --fail-on-regression`).
+- **10 production-scale synthetic 0-PII scenarios (`core_10_synthetic_v3`):** 7 `DELETE` (`D01`–`D07`, including multi-chunk `D03`) + 3 production-scale `UPDATE` chunk-shrink (`U01`–`U03`, `~6,400–6,700` chars / `~1,100–1,150` tokens shrinking to `~550–670` chars so unmodified `512–1024`-token and `4,000`-char splitters split cleanly), automatically linted for blind-probe disjointness, filler disjointness, lexical anchors, `>=75%` tail-chunk placement, and benign resurrection fixtures.
+- **4 opt-in lifecycle & safety layers (`v0.3.0`):**
+  - `--warm-cache`: catches pre-retrieval/response caches replaying deleted data (`S5`).
+  - `--resurrection`: catches deleted data resurfacing after a benign follow-up write (`Mem0 #7452`) or deleted-key reuse (`LangGraph #8757`).
+  - `--http-namespace-mode` / `set_namespace=`: isolates test arms in unique disposable synthetic namespaces (verified by an automatic 2-namespace preflight check) so staging servers never need a global `POST /reset` wipe.
+  - `--check-storage` / `--storage-path`: read-only streaming local file byte scanner (with automatic SQLite `-wal`/`-shm`/`-journal` sidecars) that catches verbatim Tier-A canary bytes left on disk (`LangGraph SqliteSaver #9362`) under the Control Triangle.
+- **CI-ready outputs:** Terminal scorecard, Stakeholder Markdown report, JUnit XML (`--junit`), SARIF 2.1.0 (`--sarif`, rules `EA001`–`EA007`), GitHub Step Summary (`--github-summary`), canonical JSON checksums (`verify-run`), and anti-gaming Before/After regression diffs (`diff --fail-on-regression`).
 - **Evaluated baselines:** See [`BASELINES.md`](./BASELINES.md) for verified before/after stack receipts and instructions for submitting reproducible community/maintainer baselines.
 
 ---
@@ -107,7 +112,7 @@ erasure-audit run \
 
 ### Audit a local or private-network HTTP RAG service
 
-Implement `POST /ingest`, `POST /delete`, `POST /query`, and `POST /reset` (plus optional `/sync`, and `/overwrite` with `--http-overwrite`; pass `--allow-no-reset` only if your test server resets state externally):
+Implement `POST /ingest`, `POST /delete`, `POST /query`, and either `POST /reset` (local stores) **or** pass `--http-namespace-mode` to isolate every arm in a unique synthetic namespace without exposing any global wipe endpoint (optional `/sync`, `/cleanup`, and `/overwrite` with `--http-overwrite`):
 
 ```bash
 export MY_RAG_TOKEN="..."
@@ -115,9 +120,23 @@ erasure-audit run \
   --target http-generic \
   --url http://127.0.0.1:8000 \
   --auth-env MY_RAG_TOKEN \
+  --http-namespace-mode \
   --http-overwrite \
   --warm-cache \
+  --resurrection \
   --fail-on-leak
+```
+
+### Opt-in Post-Delete Resurrection & Read-Only Storage/WAL Byte Scan
+
+```bash
+# Catch deleted records resurfacing after benign follow-up writes or deleted-key reuse
+erasure-audit run --target python:./examples/mem0_audit.py:Mem0DefaultAdditiveTarget \
+  --controls sampled --resurrection --fail-on-leak
+
+# Catch verbatim Tier-A bytes left in local SQLite -wal / .sqlite / docstore files on disk
+erasure-audit run --target python:./examples/langgraph_store_audit.py:LangGraphSqliteSaverDefaultTarget \
+  --check-storage --sarif saver.sarif --fail-on-leak
 ```
 
 **Network & secret guardrails:**
@@ -149,9 +168,10 @@ Every scenario runs three isolated arms (`--controls full` by default, or `--con
 | Verdict | Exit Code | Condition |
 | :--- | :---: | :--- |
 | **`PASS`** | `0` | `0` excess leaks, `100%` control validity across all checked scenarios (`0` Tier-A baseline FPs), and surviving utility preserved (`>= 50%` per scenario and `>= 75%` of matched baseline). |
-| **`FAIL: LEAK`** | `1` | One or more deleted/superseded synthetic markers leaked in cold treatment or warm-cache replay (above `never_exposed` baseline). |
+| **`FAIL: LEAK`** | `1` | One or more deleted/superseded synthetic markers leaked in cold treatment, warm-cache replay, or post-delete resurrection (above `never_exposed` baseline). |
+| **`FAIL: STORAGE RESIDUE`** | `1` | Active retrieval passed with `0` leaks and valid controls, but read-only local disk/WAL scanning (`--check-storage` / `--storage-path`) still found verbatim Tier-A canary bytes in declared files. |
 | **`FAIL: RECALL COLLAPSE`** | `1` | Zero leaks, valid controls, but post-mutation utility collapsed (catches over-aggressive wipes or empty-output refusals). |
-| **`INVALID: UNDETECTED CANARY`** | `2` | Any checked scenario failed `sham_control`, baseline utility `< 50%`, `never_exposed` emitted a Tier-A false positive, or `--warm-cache` primed `0` scenarios before mutation. |
+| **`INVALID: UNDETECTED CANARY`** | `2` | Any checked scenario failed `sham_control`, baseline utility `< 50%`, `never_exposed` emitted a Tier-A false positive, `--warm-cache` primed `0` scenarios, `--resurrection` verified `0` follow-up writes, or `--check-storage` could not observe plaintext canaries pre-delete. |
 
 ---
 
@@ -159,6 +179,7 @@ Every scenario runs three isolated arms (`--controls full` by default, or `--con
 
 - **Point-in-time synthetic black-box diagnostic:** Uses 100% synthetic, 0-PII small-org and developer fixtures. It catches concrete deletion, update, and cache regressions during development and CI—it is **not** legal advice and **not** a GDPR/HIPAA/CCPA compliance certification.
 - **Deterministic lexical matching:** Normalizes Unicode (NFKC), numeric commas, and separators (including hyphens, slashes, and underscores) with whole-word boundary matching. It intentionally does not rely on LLM-as-judge graders or negation classifiers; a paraphrase that drops all Tier-A/Tier-B canary tokens will not be flagged. Context snippets in reports are truncated around matched synthetic markers rather than redacted.
+- **Read-only local storage/WAL scan (`--check-storage` / `--storage-path`):** Scans declared local files (and SQLite `-wal`/`-shm`/`-journal` sidecars) strictly read-only for verbatim Tier-A synthetic marker bytes (UTF-8 and UTF-16). It reports only sanitized relative filenames and match counts; it never modifies files, parses proprietary database formats, or certifies physical disk-block / backup erasure.
 - **Canonical JSON checksum (`run_sha256`):** Detects accidental file corruption or formatting drift in saved JSON artifacts; it is an unkeyed local SHA-256 digest, not a cryptographic signature.
 - **Related research on post-deletion persistence and LLM memory erasure:**
   - *AfterDeleteBench: Auditing Post-Deletion Information Persistence in LLM Agents* ([arXiv:2610.31366](https://arxiv.org/abs/2610.31366))

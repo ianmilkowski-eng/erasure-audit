@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Command-line interface for erasure-audit v0.2.1."""
+"""Command-line interface for erasure-audit v0.3.0."""
 
 from __future__ import annotations
 
@@ -23,7 +23,11 @@ from erasure_audit.reporters import (
 from erasure_audit.runner import TOOL_VERSION, run_audit
 from erasure_audit.scenarios import ScenarioValidationError
 from erasure_audit.selftest_sqlite import SqliteFts5SelfTestTarget
-from erasure_audit.target import TargetOrFactory, load_python_target
+from erasure_audit.target import (
+    NamespaceIsolationError,
+    TargetOrFactory,
+    load_python_target,
+)
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -63,6 +67,24 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Allow `--target http-generic` to continue with a warning if POST /reset returns 404 (not recommended unless target resets externally).",
     )
+    run_p.add_argument(
+        "--http-namespace-mode",
+        nargs="?",
+        const="both",
+        default=None,
+        choices=["both", "body", "header"],
+        help="Isolate `--target http-generic` arms using unique synthetic namespaces instead of POST /reset (default when passed: `both` JSON field + X-Erasure-Audit-Namespace header).",
+    )
+    run_p.add_argument(
+        "--namespace-prefix",
+        default=None,
+        help="Short lowercase prefix (1-16 chars) for synthetic namespace IDs (default: `ea`; requires a namespace-capable target).",
+    )
+    run_p.add_argument(
+        "--skip-namespace-preflight",
+        action="store_true",
+        help="Skip the preflight 2-namespace isolation canary check (not recommended; emits warning).",
+    )
     run_p.add_argument("--timeout", type=float, default=30.0, help="HTTP timeout in seconds (default: 30).")
     run_p.add_argument(
         "--controls",
@@ -74,6 +96,31 @@ def _build_parser() -> argparse.ArgumentParser:
         "--warm-cache",
         action="store_true",
         help="Also run an isolated S5 warm-cache session (query before mutation, replay after).",
+    )
+    run_p.add_argument(
+        "--resurrection",
+        action="store_true",
+        help="Also run isolated post-delete resurrection checks (benign follow-up write + deleted-key reuse).",
+    )
+    run_p.add_argument(
+        "--storage-path",
+        action="append",
+        default=None,
+        help="Repeatable local file or directory path to scan read-only for leftover Tier-A canary bytes (enables storage/WAL check).",
+    )
+    st_grp = run_p.add_mutually_exclusive_group()
+    st_grp.add_argument(
+        "--check-storage",
+        dest="check_storage",
+        action="store_true",
+        default=None,
+        help="Require read-only on-disk/WAL byte scanning (via --storage-path or Target.storage_paths()).",
+    )
+    st_grp.add_argument(
+        "--no-check-storage",
+        dest="check_storage",
+        action="store_false",
+        help="Disable on-disk/WAL byte scanning even if Target implements storage_paths().",
     )
     run_p.add_argument("--scenarios", default=None, help="Path to a custom synthetic scenario JSON file.")
     run_p.add_argument("--limit", type=int, default=None, help="Optional cap on number of scenarios to run.")
@@ -133,6 +180,7 @@ def _resolve_target(args: argparse.Namespace) -> TargetOrFactory:
             auth_env=args.auth_env,
             enable_overwrite=args.http_overwrite,
             allow_missing_reset=args.allow_no_reset,
+            namespace_mode=args.http_namespace_mode or False,
             timeout_s=args.timeout,
         )
     if args.target.startswith("python:") or ":" in args.target:
@@ -151,15 +199,23 @@ def _cmd_run(args: argparse.Namespace, raw_argv: Optional[List[str]]) -> int:
             limit=args.limit,
             controls=args.controls,
             warm_cache=args.warm_cache,
+            resurrection=args.resurrection,
+            namespace_prefix=args.namespace_prefix,
+            verify_namespace_isolation=not args.skip_namespace_preflight,
+            storage_paths=args.storage_path,
+            check_storage=args.check_storage,
         )
     except (
         ValueError,
         FileNotFoundError,
+        PermissionError,
+        OSError,
         ImportError,
         AttributeError,
         TypeError,
         NetworkPolicyError,
         HttpTargetError,
+        NamespaceIsolationError,
         ScenarioValidationError,
     ) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
@@ -169,7 +225,24 @@ def _cmd_run(args: argparse.Namespace, raw_argv: Optional[List[str]]) -> int:
 
     rerun_cmd = None
     if raw_argv is not None:
-        rerun_cmd = "erasure-audit " + " ".join(shlex.quote(a) for a in raw_argv)
+        safe_argv: List[str] = []
+        scrub_next = False
+        for tok in raw_argv:
+            if scrub_next:
+                scrub_next = False
+                if tok.startswith("/") or tok.startswith("~"):
+                    safe_argv.append("<storage-path>")
+                else:
+                    safe_argv.append(tok)
+            elif tok == "--storage-path":
+                safe_argv.append(tok)
+                scrub_next = True
+            elif tok.startswith("--storage-path="):
+                val = tok.split("=", 1)[1]
+                safe_argv.append("--storage-path=<storage-path>" if (val.startswith("/") or val.startswith("~")) else tok)
+            else:
+                safe_argv.append(tok)
+        rerun_cmd = "erasure-audit " + " ".join(shlex.quote(a) for a in safe_argv)
 
     if args.out:
         out_p = write_markdown_report(report, args.out, rerun_command=rerun_cmd)
@@ -211,11 +284,11 @@ def _cmd_diff(args: argparse.Namespace) -> int:
 def _cmd_self_test(args: argparse.Namespace) -> int:
     print("Running erasure-audit internal harness self-test (stdlib sqlite3 + FTS5, 0 external deps)...")
     leaky = run_audit(lambda: SqliteFts5SelfTestTarget(with_triggers=False))
-    clean = run_audit(lambda: SqliteFts5SelfTestTarget(with_triggers=True))
+    clean = run_audit(lambda: SqliteFts5SelfTestTarget(with_triggers=True), resurrection=True)
 
     print("\n--- Step 1: Broken SQLite FTS5 sync (missing AFTER DELETE / AFTER UPDATE triggers -> expects FAIL: LEAK) ---")
     print(render_ascii_report(leaky, verbose=args.verbose))
-    print("\n--- Step 2: Synced SQLite FTS5 triggers (expects PASS, sham_detect_rate=100%, utility=100%) ---")
+    print("\n--- Step 2: Synced SQLite FTS5 triggers + post-delete resurrection (expects PASS, sham=100%, utility=100%) ---")
     print(render_ascii_report(clean, verbose=args.verbose))
 
     ok = (
@@ -223,12 +296,14 @@ def _cmd_self_test(args: argparse.Namespace) -> int:
         and leaky.delete_leaks > 0
         and leaky.update_leaks > 0
         and clean.verdict == "PASS"
+        and clean.resurrection_leaks == 0
+        and clean.resurrection_followup_verified_count == clean.resurrection_executed
         and clean.sham_detect_rate == 1.0
         and clean.surviving_recall_baseline == 1.0
         and clean.surviving_recall_del == 1.0
     )
     if ok:
-        print("\nSELF-TEST PASSED: harness detected leaky FTS5 and passed clean FTS5 (sham=100%, utility=100%).")
+        print("\nSELF-TEST PASSED: harness detected leaky FTS5 and passed clean FTS5 + resurrection (sham=100%, utility=100%).")
         return 0
     print("\nSELF-TEST FAILED: unexpected control or verdict metrics.", file=sys.stderr)
     return 1

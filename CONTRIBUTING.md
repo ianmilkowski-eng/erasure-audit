@@ -16,9 +16,9 @@ Contributions are welcome under the repository's **MIT License** ([LICENSE](./LI
 
 ## Out-of-Scope Contributions
 
-- Do not submit remediation engines or non-MIT code (`Apache 2.0`, `GPLv3`, `MPL 2.0`).
-- `erasure-audit` is strictly a **black-box diagnostic test harness**. Keep PRs focused on reproducible measurement, developer ergonomics, and clean adapter coverage.
+- Do not submit external runtime dependencies (`dependencies = []` in `src/erasure_audit/`), LLM-as-judge graders, cloud vendor SDK connectors, >10-case bundled suites, or non-MIT code (`Apache 2.0`, `GPLv3`, `MPL 2.0`).
+- Do not submit remediation engines, database scrubbers, or WAL-wiping helpers. `erasure-audit` is strictly a **read-only black-box diagnostic test harness**. Keep PRs focused on reproducible measurement, developer ergonomics, and clean adapter coverage.
 
 ## License Confirmation
 
-By opening a pull request, you confirm that your contribution is original work (or properly MIT-licensed) that you are authorized to submit under this repository's MIT License.
+The [MIT License](./LICENSE) covers copyright in this diagnostic test harness only and grants no separate patent rights. By opening a pull request, you confirm that your contribution is original work (or properly MIT-licensed) that you are authorized to submit under this repository's MIT License.

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "erasure-audit"
-version = "0.2.1"
+version = "0.3.0"
 description = "Zero-dependency Python SDK and CI regression gate for catching ghost data after DELETE and UPDATE in RAG, vector DB, FTS, and cache pipelines."
 readme = "README.md"
 license = "MIT"

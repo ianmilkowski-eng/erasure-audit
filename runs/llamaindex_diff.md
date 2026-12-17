@@ -1,7 +1,7 @@
 # erasure-audit Before vs. After Diff
 
-- **Before Target:** `llamaindex-default-delete-hybrid` (`FAIL: LEAK`, `run_sha256=abed5d49cd3f75a5...`)
-- **After Target:** `llamaindex-explicit-docstore-delete` (`PASS`, `run_sha256=c910ab83a509b3a7...`)
+- **Before Target:** `llamaindex-default-delete-hybrid` (`FAIL: LEAK`, `run_sha256=af320f8f06350806...`)
+- **After Target:** `llamaindex-explicit-docstore-delete` (`PASS`, `run_sha256=8f1faf33c4270169...`)
 
 | Metric | Before | After | Delta |
 | :--- | :---: | :---: | :---: |

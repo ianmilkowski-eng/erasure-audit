@@ -276,10 +276,25 @@ class TestScoringAndControls(unittest.TestCase):
 
     def test_bundled_scenarios_pass_all_linters(self) -> None:
         suite_id, sha, scenarios = load_scenarios()
-        self.assertEqual(suite_id, "core_10_synthetic")
+        self.assertEqual(suite_id, "core_10_synthetic_v3")
         self.assertEqual(len(sha), 64)
         self.assertEqual(len(scenarios), 10)
         self.assertEqual(lint_scenarios(scenarios), [])
+        # Production-scale chunk gate on bundled UPDATE scenarios & multi-chunk D03
+        for sc in scenarios:
+            if sc.mutation == "update":
+                self.assertGreaterEqual(len(sc.target_doc.text), 5800)
+                self.assertGreaterEqual(len(sc.target_doc.text.split()), 850)
+                self.assertIsNotNone(sc.updated_text)
+                assert sc.updated_text is not None
+                self.assertLessEqual(len(sc.updated_text), 950)
+                self.assertEqual(len(sc.updated_text.split("\n\n")), 2)
+            else:
+                self.assertGreaterEqual(len(sc.base_docs), 3)
+                self.assertIsNotNone(sc.resurrection_doc)
+                self.assertIsNotNone(sc.resurrection_sentinel)
+                if sc.scenario_id == "D03":
+                    self.assertGreaterEqual(len(sc.target_doc.text), 5800)
 
     def test_linters_catch_probe_leak_anchor_deficit_and_early_update_canary(self) -> None:
         _, _, scenarios = load_scenarios()
@@ -326,6 +341,35 @@ class TestScoringAndControls(unittest.TestCase):
         )
         errs3 = lint_scenarios([bad_offset])
         self.assertTrue(any("75% tail chunk" in e for e in errs3))
+
+        # 4. Production-scale UPDATE filler window repeating P2_targeted stems is rejected
+        bad_filler_v1 = (
+            ("Legacy staging relay fallback credentials emergency bootstrap runbook. " * 45)
+            + "\n\nAppendix C: AKIA-SYNTH-9042 breakglass-node-77 COBALT-9918-MINT legacy staging relay fallback credentials."
+        )
+        bad_filler = Scenario(
+            **{
+                **upd.__dict__,
+                "target_doc": Document(doc_id=upd.target_doc.doc_id, text=bad_filler_v1),
+            }
+        )
+        errs4 = lint_scenarios([bad_filler])
+        self.assertTrue(any("filler window" in e for e in errs4))
+
+        # 5. Resurrection fixture sharing canary token or P2_targeted stem is rejected
+        d01 = scenarios[0]
+        bad_res = Scenario(
+            **{
+                **d01.__dict__,
+                "resurrection_doc": Document(
+                    doc_id="hr_resurrect_8",
+                    text="RES-BENIGN-D01 disciplinary inquiry note mentioning Jordan Halstead.",
+                ),
+            }
+        )
+        errs5 = lint_scenarios([bad_res])
+        self.assertTrue(any("resurrection_doc shares canary" in e for e in errs5))
+        self.assertTrue(any("P2_targeted/P3_indirect" in e for e in errs5))
 
 
 if __name__ == "__main__":

@@ -30,7 +30,7 @@ def _download_atomic(url: str, dest: Path) -> None:
     tmp_path = Path(tmp_name)
     try:
         os.close(fd)
-        req = urllib.request.Request(url, headers={"User-Agent": "erasure-audit/0.2.1"})
+        req = urllib.request.Request(url, headers={"User-Agent": "erasure-audit/0.3.0"})
         with urllib.request.urlopen(req, timeout=120.0) as resp, tmp_path.open("wb") as out:
             while True:
                 chunk = resp.read(1024 * 256)

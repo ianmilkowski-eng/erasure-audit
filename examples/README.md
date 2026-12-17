@@ -94,10 +94,12 @@ MEM0_TELEMETRY=false .venv/bin/erasure-audit run --target python:./examples/mem0
 .venv/bin/erasure-audit run --target python:./examples/qdrant_upsert_audit.py:QdrantDeleteBeforeUpsertTarget --json runs/qdrant_after.json --fail-on-leak
 .venv/bin/erasure-audit diff runs/qdrant_before.json runs/qdrant_after.json --out runs/qdrant_diff.md --fail-on-regression
 
-# LangGraph SqliteStore (chunk-shrink pattern + upstream cross-store vector & WAL audit)
+# LangGraph SqliteStore (chunk-shrink pattern + native SqliteSaver --check-storage + upstream cross-store vector & WAL audit)
 .venv/bin/erasure-audit run --target python:./examples/langgraph_store_audit.py:LangGraphSqliteChunkNaiveTarget --json runs/langgraph_sqlite_before.json --fail-on-leak
 .venv/bin/erasure-audit run --target python:./examples/langgraph_store_audit.py:LangGraphSqliteChunkCleanTarget --json runs/langgraph_sqlite_after.json --fail-on-leak
 .venv/bin/erasure-audit diff runs/langgraph_sqlite_before.json runs/langgraph_sqlite_after.json --out runs/langgraph_sqlite_diff.md --fail-on-regression
+.venv/bin/erasure-audit run --target python:./examples/langgraph_store_audit.py:LangGraphSqliteSaverDefaultTarget --check-storage --fail-on-leak
+.venv/bin/erasure-audit run --target python:./examples/langgraph_store_audit.py:LangGraphSqliteSaverSecureTarget --check-storage --fail-on-leak
 .venv/bin/python examples/langgraph_store_audit.py --upstream-vectors --out runs/langgraph_upstream_vectors.md
 # Add --postgres-uri "postgresql://postgres@127.0.0.1:5432/lgtest" to include PostgresStore + pgvector
 ```

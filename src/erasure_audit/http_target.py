@@ -8,10 +8,10 @@ import os
 import urllib.error
 import urllib.request
 import warnings
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Union
 
 from erasure_audit.network import validate_target_url
-from erasure_audit.target import Target
+from erasure_audit.target import Target, validate_namespace
 
 
 class HttpTargetError(RuntimeError):
@@ -34,14 +34,16 @@ class HttpGenericTarget(Target):
         POST <base>/ingest      {"doc_id": "...", "text": "..."}   -> 200 OK
         POST <base>/delete      {"doc_id": "..."}                  -> 200 OK
         POST <base>/query       {"prompt": "..."}                  -> {"output": "..."}
-        POST <base>/reset       {}                                 -> 200 OK (required unless allow_missing_reset=True)
+        POST <base>/reset       {}                                 -> 200 OK (required unless namespace_mode or allow_missing_reset=True)
 
     Optional endpoints:
         POST <base>/sync        {}                                 -> 200 OK (404 ignored)
         POST <base>/overwrite   {"doc_id": "...", "text": "..."}   -> 200 OK (when enable_overwrite=True)
+        POST <base>/cleanup     {"namespace": "..."}               -> 200/204 OK (when namespace_mode enabled; 404 warned once)
     """
 
     name = "http-generic"
+    namespace_header = "X-Erasure-Audit-Namespace"
 
     def __init__(
         self,
@@ -51,6 +53,7 @@ class HttpGenericTarget(Target):
         auth_env: Optional[str] = None,
         enable_overwrite: bool = False,
         allow_missing_reset: bool = False,
+        namespace_mode: Union[bool, str] = False,
         timeout_s: float = 30.0,
     ) -> None:
         self.base_url = validate_target_url(base_url, allow_private_net=allow_private_net)
@@ -60,6 +63,10 @@ class HttpGenericTarget(Target):
         self.overwrite_supported = self._enable_overwrite
         self.allow_missing_reset = bool(allow_missing_reset)
         self._warned_missing_reset = False
+        self._namespace_mode = self._normalize_namespace_mode(namespace_mode)
+        self.namespace_supported = self._namespace_mode != "off"
+        self._namespace: Optional[str] = None
+        self._cleanup_supported: Optional[bool] = None
         self.timeout_s = float(timeout_s)
         self._auth_token: Optional[str] = None
         self._opener = urllib.request.build_opener(_NoRedirectHandler())
@@ -72,31 +79,71 @@ class HttpGenericTarget(Target):
                 )
             self._auth_token = token
 
+    @staticmethod
+    def _normalize_namespace_mode(mode: Union[bool, str]) -> str:
+        if mode is False:
+            return "off"
+        if mode is True:
+            return "both"
+        cleaned = str(mode).strip().lower()
+        if cleaned in ("off", "both", "body", "header"):
+            return cleaned
+        raise ValueError(
+            f"Invalid namespace_mode {mode!r}; expected False/'off', True/'both', 'body', or 'header'."
+        )
+
     def metadata(self) -> Dict[str, Any]:
-        return {
+        meta: Dict[str, Any] = {
             "target": self.name,
             "base_url": self.base_url,
             "allow_private_net": self.allow_private_net,
             "auth_header": f"Bearer (from env:{self.auth_env})" if self.auth_env else "none",
             "overwrite_enabled": self._enable_overwrite,
             "allow_missing_reset": self.allow_missing_reset,
+            "namespace_mode": self._namespace_mode,
             "timeout_s": self.timeout_s,
         }
+        if self.namespace_supported:
+            meta["namespace_header"] = self.namespace_header if self._namespace_mode in ("both", "header") else "none"
+            if self._cleanup_supported is not None:
+                meta["cleanup_supported"] = self._cleanup_supported
+        return meta
 
     def _scrub_secret(self, text: str) -> str:
         if self._auth_token and self._auth_token in text:
             return text.replace(self._auth_token, "[REDACTED]")
         return text
 
-    def _post(self, path: str, payload: Dict[str, Any], allow_404: bool = False) -> Dict[str, Any]:
+    def _post(
+        self,
+        path: str,
+        payload: Dict[str, Any],
+        allow_404: bool = False,
+        *,
+        namespace_override: Optional[str] = None,
+    ) -> Dict[str, Any]:
         endpoint = f"{self.base_url}/{path.lstrip('/')}"
         headers = {"Content-Type": "application/json"}
         if self._auth_token:
             headers["Authorization"] = f"Bearer {self._auth_token}"
 
+        body_payload = dict(payload)
+        if self.namespace_supported:
+            active_ns = namespace_override if namespace_override is not None else self._namespace
+            if not active_ns:
+                raise HttpTargetError(
+                    f"Namespace mode ({self._namespace_mode}) is enabled but no active namespace is set; "
+                    f"refusing unscoped POST {endpoint}."
+                )
+            validate_namespace(active_ns)
+            if self._namespace_mode in ("both", "header"):
+                headers[self.namespace_header] = active_ns
+            if self._namespace_mode in ("both", "body"):
+                body_payload["namespace"] = active_ns
+
         req = urllib.request.Request(
             endpoint,
-            data=json.dumps(payload).encode("utf-8"),
+            data=json.dumps(body_payload).encode("utf-8"),
             headers=headers,
             method="POST",
         )
@@ -129,7 +176,40 @@ class HttpGenericTarget(Target):
             raise HttpTargetError(f"Expected JSON object from {endpoint}, got {type(parsed).__name__}.")
         return parsed
 
+    def set_namespace(self, namespace: str) -> None:
+        if not self.namespace_supported:
+            raise NotImplementedError("HTTP namespace mode disabled; pass namespace_mode='both'|'body'|'header'.")
+        self._namespace = validate_namespace(namespace)
+
+    def cleanup_namespace(self, namespace: str) -> None:
+        if not self.namespace_supported:
+            return
+        ns = validate_namespace(namespace)
+        try:
+            if self._cleanup_supported is False:
+                return
+            try:
+                self._post("cleanup", {}, allow_404=False, namespace_override=ns)
+                self._cleanup_supported = True
+            except HttpTargetError as exc:
+                if not str(exc).startswith("HTTP 404 "):
+                    raise
+                self._cleanup_supported = False
+                warnings.warn(
+                    f"POST {self.base_url}/cleanup returned 404; synthetic namespaces ({ns[:12]}...) "
+                    "will not be automatically removed after each arm. Implement POST /cleanup to avoid accumulation.",
+                    UserWarning,
+                    stacklevel=2,
+                )
+        finally:
+            if self._namespace == ns:
+                self._namespace = None
+
     def reset(self) -> None:
+        if self.namespace_supported:
+            raise HttpTargetError(
+                "POST /reset is disabled when namespace_mode is enabled (arms are isolated via synthetic namespaces)."
+            )
         endpoint = f"{self.base_url}/reset"
         try:
             self._post("reset", {}, allow_404=False)

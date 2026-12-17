@@ -65,7 +65,7 @@ class _BaseLanceDbTarget(Target):
     """Unmodified embedded LanceDB vector store using ONNX MiniLM-L6-v2 embeddings."""
 
     prune_unmatched_source: bool = False
-    chunk_size: int = 500
+    chunk_size: int = 1500
     top_k: int = 3
 
     def __init__(self) -> None:

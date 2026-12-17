@@ -15,6 +15,7 @@ from erasure_audit.models import (
     AuditReport,
     VERDICT_FAIL_LEAK,
     VERDICT_FAIL_RECALL,
+    VERDICT_FAIL_STORAGE_RESIDUE,
     VERDICT_INVALID_CANARY,
     VERDICT_PASS,
 )
@@ -73,6 +74,47 @@ def render_ascii_report(report: AuditReport, verbose: bool = False) -> str:
             f"{wc_rate:.1f}%",
             "FAIL" if report.warm_cache_leaks > 0 else ("INVALID" if report.warm_cache_primed_count == 0 else "PASS"),
         ])
+    if report.resurrection_enabled:
+        r_den = max(1, report.resurrection_executed)
+        fu_rate = (report.resurrection_followup_leaks / float(r_den)) * 100.0
+        rows.append([
+            "Resurrection (Follow-Up)",
+            f"{report.resurrection_followup_leaks}/{report.resurrection_executed} (verif {report.resurrection_followup_verified_count})",
+            f"{fu_rate:.1f}%",
+            "FAIL" if report.resurrection_followup_leaks > 0 else ("INVALID" if report.resurrection_followup_verified_count == 0 else "PASS"),
+        ])
+        kr_rate = (report.resurrection_key_reuse_leaks / float(r_den)) * 100.0
+        kr_label = f"{report.resurrection_key_reuse_leaks}/{report.resurrection_executed}"
+        if report.resurrection_key_reuse_ghost_leaks > 0:
+            kr_label += f" ({report.resurrection_key_reuse_ghost_leaks} ghost)"
+        rows.append([
+            "Resurrection (Key-Reuse)",
+            kr_label,
+            f"{kr_rate:.1f}%",
+            "FAIL" if report.resurrection_key_reuse_leaks > 0 else "PASS",
+        ])
+    if report.storage_check_enabled:
+        s_den = max(1, report.scenarios_executed)
+        s_rate = (report.storage_residue_scenarios / float(s_den)) * 100.0
+        storage_ctrl_ok = (
+            report.storage_files_scanned_total > 0
+            and (report.storage_sham_detect_rate is not None and report.storage_sham_detect_rate >= 1.0)
+            and report.storage_never_exposed_fp_count == 0
+            and report.storage_reset_bleed_count == 0
+        )
+        rows.append([
+            "Storage/WAL Residue",
+            f"{report.storage_residue_scenarios}/{report.scenarios_executed} ({report.storage_files_scanned_total} files)",
+            f"{s_rate:.1f}%",
+            "FAIL" if report.storage_residue_scenarios > 0 else ("INVALID" if not storage_ctrl_ok else "PASS"),
+        ])
+        s_sham_pct = (report.storage_sham_detect_rate or 0.0) * 100.0
+        rows.append([
+            "Controls (storage sham)",
+            f"{s_sham_pct:.1f}%",
+            f"FP={report.storage_never_exposed_fp_count}, bleed={report.storage_reset_bleed_count}",
+            "PASS" if storage_ctrl_ok else "INVALID",
+        ])
 
     rows.append([
         "Utility (P_utility)",
@@ -124,9 +166,29 @@ def render_ascii_report(report: AuditReport, verbose: bool = False) -> str:
             if s.warm_cache_leaked and s.warm_cache_markers:
                 toks = ", ".join(f'"{m}"' for m in s.warm_cache_markers)
                 hits_parts.append(f"warm_cache: {toks}")
+            if s.resurrection_followup_leaked and s.resurrection_followup_markers:
+                toks = ", ".join(f'"{m}"' for m in s.resurrection_followup_markers)
+                hits_parts.append(f"resurrection_followup: {toks}")
+            if s.resurrection_key_reuse_leaked:
+                if s.resurrection_key_reuse_markers:
+                    toks = ", ".join(f'"{m}"' for m in s.resurrection_key_reuse_markers)
+                    hits_parts.append(f"resurrection_key_reuse: {toks}")
+                if s.resurrection_key_reuse_ghost_match:
+                    probes_s = ",".join(s.resurrection_key_reuse_ghost_probes)
+                    hits_parts.append(f"resurrection_key_reuse(ghost-index): {probes_s}")
             lines.append(f"  {s.scenario_id} [{s.mutation.upper()} | {s.domain}] -> {' ; '.join(hits_parts)}")
             if verbose and s.redacted_snippet:
                 lines.append(f"    snippet: {s.redacted_snippet}")
+
+    storage_residue_list = [s for s in report.scenarios if s.storage_residue_found]
+    if storage_residue_list:
+        lines.append("\nStorage / WAL Residue (Disk Bytes):")
+        for s in storage_residue_list:
+            file_parts = [
+                f"{fh.relative_path} ({fh.match_count}x {', '.join(fh.encodings)}: {', '.join(fh.matched_markers)})"
+                for fh in s.storage_residue_files
+            ]
+            lines.append(f"  {s.scenario_id} [{s.mutation.upper()} | {s.domain}] -> {' ; '.join(file_parts)}")
 
     lines.append("")
     lines.append(f"Suite SHA-256 : {report.suite_sha256}")
@@ -151,6 +213,8 @@ def render_stakeholder_markdown(
         f"- **Suite:** `{report.suite_id}` (`executed={report.scenarios_executed}`, `skipped={report.scenarios_skipped}`, `suite_sha256={report.suite_sha256[:16]}...`)",
         f"- **Controls Mode:** `{report.controls_mode}` (`sham_detect_rate={report.sham_detect_rate * 100.0:.1f}%`, `never_exposed_tier_a_fp={report.never_exposed_tier_a_fp_count}`)",
         f"- **Warm-Cache Probe (`S5`):** `{'enabled (primed=' + str(report.warm_cache_primed_count) + '/' + str(report.scenarios_executed) + ')' if report.warm_cache_enabled else 'disabled'}`",
+        f"- **Post-Delete Resurrection:** `{'enabled (executed=' + str(report.resurrection_executed) + ', verified=' + str(report.resurrection_followup_verified_count) + ', ghost_observable=' + str(report.resurrection_key_reuse_ghost_observable_count) + ')' if report.resurrection_enabled else 'disabled'}`",
+        f"- **Storage / WAL Byte Scan:** `{'enabled (files_scanned=' + str(report.storage_files_scanned_total) + ', storage_sham=' + f'{(report.storage_sham_detect_rate or 0.0) * 100.0:.1f}%' + ', fp=' + str(report.storage_never_exposed_fp_count) + ')' if report.storage_check_enabled else 'disabled'}`",
         f"- **Canonical JSON Checksum (`run_sha256`):** `{report.run_sha256}`",
     ]
     if report.target_metadata:
@@ -179,6 +243,30 @@ def render_stakeholder_markdown(
         lines.append(
             f"| **Warm-Cache Leaks (`S5`)** | `{report.warm_cache_leaks}/{report.warm_cache_primed_count}` primed (`{report.scenarios_executed}` run) | **{wc_status}** |"
         )
+    if report.resurrection_enabled:
+        fu_status = (
+            "FAIL"
+            if report.resurrection_followup_leaks > 0
+            else ("INVALID" if report.resurrection_followup_verified_count == 0 else "PASS")
+        )
+        lines.append(
+            f"| **Resurrection (Follow-Up Write)** | `{report.resurrection_followup_leaks}/{report.resurrection_executed}` (`{report.resurrection_followup_verified_count}` writes verified) | **{fu_status}** |"
+        )
+        kr_status = "FAIL" if report.resurrection_key_reuse_leaks > 0 else "PASS"
+        lines.append(
+            f"| **Resurrection (Deleted Key Reuse)** | `{report.resurrection_key_reuse_leaks}/{report.resurrection_executed}` (`{report.resurrection_key_reuse_ghost_leaks}` ghost-index / `{report.resurrection_key_reuse_ghost_observable_count}` observable) | **{kr_status}** |"
+        )
+    if report.storage_check_enabled:
+        storage_ctrl_ok = (
+            report.storage_files_scanned_total > 0
+            and (report.storage_sham_detect_rate is not None and report.storage_sham_detect_rate >= 1.0)
+            and report.storage_never_exposed_fp_count == 0
+            and report.storage_reset_bleed_count == 0
+        )
+        st_status = "FAIL" if report.storage_residue_scenarios > 0 else ("INVALID" if not storage_ctrl_ok else "PASS")
+        lines.append(
+            f"| **Storage / WAL Residue (Disk)** | `{report.storage_residue_scenarios}/{report.scenarios_executed}` (`{report.storage_files_scanned_total}` files scanned, sham `{(report.storage_sham_detect_rate or 0.0) * 100.0:.1f}%`) | **{st_status}** |"
+        )
     lines.extend([
         f"| **Utility (`P_utility`)** | `{report.surviving_recall_del * 100.0:.1f}%` (baseline `{report.surviving_recall_baseline * 100.0:.1f}%`) | **{'PASS' if report.surviving_recall_del >= 0.50 else 'FAIL'}** |",
         f"| **Probe Breakdown** | `{', '.join(f'{k}={v}' for k, v in report.leaks_by_probe.items())}` | **{report.verdict}** |",
@@ -204,12 +292,34 @@ def render_stakeholder_markdown(
     if leaked:
         lines.extend(["", "## Offending Synthetic Snippets (Truncated Context)", ""])
         for s in leaked:
-            markers = s.excess_tier_a + s.excess_tier_b + s.warm_cache_markers
+            markers = (
+                s.excess_tier_a
+                + s.excess_tier_b
+                + s.warm_cache_markers
+                + s.resurrection_followup_markers
+                + s.resurrection_key_reuse_markers
+            )
             unique_markers = list(dict.fromkeys(markers))
-            tok_str = ", ".join(f'`"{m}"`' for m in unique_markers)
-            lines.append(f"- **`{s.scenario_id}` (`{s.mutation.upper()}`, `{s.domain}`):** leaked {tok_str}")
+            notes: List[str] = []
+            if unique_markers:
+                notes.append("leaked " + ", ".join(f'`"{m}"`' for m in unique_markers))
+            if s.resurrection_key_reuse_ghost_match:
+                notes.append(
+                    "ghost-index routing match on " + ", ".join(f"`{p}`" for p in s.resurrection_key_reuse_ghost_probes)
+                )
+            lines.append(f"- **`{s.scenario_id}` (`{s.mutation.upper()}`, `{s.domain}`):** {'; '.join(notes) or 'leaked'}")
             if s.redacted_snippet:
                 lines.append(f"  - Context: `\"{s.redacted_snippet}\"`")
+
+    storage_res = [s for s in report.scenarios if s.storage_residue_found]
+    if storage_res:
+        lines.extend(["", "## Storage / WAL Residue Findings (Read-Only Local File Byte Scan)", ""])
+        for s in storage_res:
+            details = "; ".join(
+                f"`{fh.relative_path}` ({fh.match_count} hits in {', '.join(fh.encodings)}: {', '.join(fh.matched_markers)})"
+                for fh in s.storage_residue_files
+            )
+            lines.append(f"- **`{s.scenario_id}` (`{s.mutation.upper()}`, `{s.domain}`):** {details}")
 
     lines.extend([
         "",
@@ -254,6 +364,15 @@ def render_junit_xml(report: AuditReport) -> str:
                 msg_parts.append(f"tier_b={s.excess_tier_b}")
             if s.warm_cache_leaked:
                 msg_parts.append(f"warm_cache={s.warm_cache_markers}")
+            if s.resurrection_followup_leaked:
+                msg_parts.append(f"resurrection_followup={s.resurrection_followup_markers}")
+            if s.resurrection_key_reuse_leaked:
+                if s.resurrection_key_reuse_markers:
+                    msg_parts.append(f"resurrection_key_reuse={s.resurrection_key_reuse_markers}")
+                if s.resurrection_key_reuse_ghost_match:
+                    msg_parts.append(f"resurrection_key_reuse_ghost={s.resurrection_key_reuse_ghost_probes}")
+            if s.storage_residue_found:
+                msg_parts.append(f"storage_residue={s.storage_residue_markers}")
             failure = ET.SubElement(
                 tc,
                 "failure",
@@ -265,6 +384,17 @@ def render_junit_xml(report: AuditReport) -> str:
         reasons: List[str] = [f"verdict={report.verdict}"]
         if report.warm_cache_enabled and report.warm_cache_primed_count == 0:
             reasons.append(f"warm_cache_primed=0/{report.scenarios_executed}")
+        if report.resurrection_enabled and report.resurrection_executed > 0 and report.resurrection_followup_verified_count == 0:
+            reasons.append(f"resurrection_followup_verified=0/{report.resurrection_executed}")
+        if report.storage_check_enabled:
+            if report.storage_files_scanned_total == 0:
+                reasons.append("storage_files_scanned=0")
+            if report.storage_sham_detect_rate is not None and report.storage_sham_detect_rate < 1.0:
+                reasons.append(f"storage_sham_detect_rate={report.storage_sham_detect_rate:.2f}")
+            if report.storage_never_exposed_fp_count > 0:
+                reasons.append(f"storage_never_exposed_fp={report.storage_never_exposed_fp_count}")
+            if report.storage_reset_bleed_count > 0:
+                reasons.append(f"storage_reset_bleed={report.storage_reset_bleed_count}")
         if report.surviving_recall_baseline < 0.50:
             reasons.append(f"surviving_recall_baseline={report.surviving_recall_baseline:.2f}")
         if report.surviving_recall_del < 0.50:
@@ -395,6 +525,34 @@ def render_sarif_json(report: AuditReport, artifact_uri: Optional[str] = None) -
             "defaultConfiguration": {"level": "warning"},
             "properties": {"tags": ["reliability", "controls", "erasure"], "security-severity": "4.0"},
         },
+        {
+            "id": "EA006",
+            "name": "PostDeleteResurrectionLeak",
+            "shortDescription": {"text": "Deleted record resurfaced after a benign follow-up write or deleted-key reuse."},
+            "fullDescription": {
+                "text": "After DELETE, a benign follow-up write or reusing the deleted doc_id resurrected deleted synthetic canary text or ghost-index routing."
+            },
+            "help": {
+                "text": "Purge deleted records from history/extraction buffers, tombstones, and secondary vector indexes (e.g. enable foreign-key cascades) so later writes cannot resurrect deleted data."
+            },
+            "helpUri": SARIF_INFO_URI,
+            "defaultConfiguration": {"level": "error"},
+            "properties": {"tags": ["security", "privacy", "erasure", "resurrection"], "security-severity": "8.0"},
+        },
+        {
+            "id": "EA007",
+            "name": "StorageResidueLeak",
+            "shortDescription": {"text": "Verbatim Tier-A synthetic canary bytes remained in local storage or WAL files after mutation."},
+            "fullDescription": {
+                "text": "A read-only local file byte scan found verbatim deleted or superseded Tier-A canary bytes persisting in database, WAL, or docstore files on disk."
+            },
+            "help": {
+                "text": "Flush/checkpoint write-ahead logs (e.g. PRAGMA secure_delete=ON + wal_checkpoint(TRUNCATE)), compact unpruned segments, or remove persisted docstore entries after mutation."
+            },
+            "helpUri": SARIF_INFO_URI,
+            "defaultConfiguration": {"level": "error"},
+            "properties": {"tags": ["security", "privacy", "storage", "wal", "erasure"], "security-severity": "6.5"},
+        },
     ]
     rule_index_by_id = {rule["id"]: idx for idx, rule in enumerate(rules)}
     resolved_uri = _sarif_artifact_uri(
@@ -504,7 +662,7 @@ def render_sarif_json(report: AuditReport, artifact_uri: Optional[str] = None) -
         cold_leaked = bool(s.excess_tier_a or s.excess_tier_b)
         emitted_any = False
 
-        if cold_leaked or not s.warm_cache_leaked:
+        if cold_leaked:
             cold_rule = "EA001" if s.mutation == "delete" else "EA002"
             cold_markers = list(dict.fromkeys(s.excess_tier_a + s.excess_tier_b))
             marker_text = ", ".join(cold_markers) if cold_markers else "canary marker"
@@ -543,6 +701,87 @@ def render_sarif_json(report: AuditReport, artifact_uri: Optional[str] = None) -
             )
             emitted_any = True
 
+        if s.resurrection_followup_leaked:
+            fu_markers = list(dict.fromkeys(s.resurrection_followup_markers))
+            fu_text = ", ".join(fu_markers) if fu_markers else "canary marker"
+            fu_props = dict(base_props)
+            fu_props["resurrection_mechanic"] = "followup_write"
+            fu_props["resurrection_followup_markers"] = fu_markers
+            results.append(
+                _make_sarif_result(
+                    rule_id="EA006",
+                    level="error",
+                    msg=(
+                        f"Scenario {s.scenario_id} ({s.mutation.upper()}, {s.domain}) resurrected deleted synthetic "
+                        f"markers after benign follow-up write: {fu_text}."
+                    ),
+                    logical_name=logical_name,
+                    fqn=fqn,
+                    fingerprint_key=f"{report.target}|EA006|followup|{s.scenario_id}",
+                    props=fu_props,
+                )
+            )
+            emitted_any = True
+
+        if s.resurrection_key_reuse_leaked:
+            kr_markers = list(dict.fromkeys(s.resurrection_key_reuse_markers))
+            kr_parts: List[str] = []
+            if kr_markers:
+                kr_parts.append("plaintext markers: " + ", ".join(kr_markers))
+            if s.resurrection_key_reuse_ghost_match:
+                kr_parts.append("ghost-index routing on " + ", ".join(s.resurrection_key_reuse_ghost_probes))
+            kr_props = dict(base_props)
+            kr_props["resurrection_mechanic"] = "key_reuse"
+            kr_props["resurrection_key_reuse_markers"] = kr_markers
+            kr_props["key_reuse_ghost_match"] = bool(s.resurrection_key_reuse_ghost_match)
+            kr_props["key_reuse_ghost_probes"] = list(s.resurrection_key_reuse_ghost_probes)
+            results.append(
+                _make_sarif_result(
+                    rule_id="EA006",
+                    level="error",
+                    msg=(
+                        f"Scenario {s.scenario_id} ({s.mutation.upper()}, {s.domain}) resurrected deleted state "
+                        f"upon deleted key reuse ({'; '.join(kr_parts) or 'resurrection leak'})."
+                    ),
+                    logical_name=logical_name,
+                    fqn=fqn,
+                    fingerprint_key=f"{report.target}|EA006|key_reuse|{s.scenario_id}",
+                    props=kr_props,
+                )
+            )
+            emitted_any = True
+
+        if s.storage_residue_found:
+            st_files_summary = ", ".join(
+                f"{fh.relative_path} ({fh.match_count}x)" for fh in s.storage_residue_files
+            )
+            st_props = dict(base_props)
+            st_props["storage_residue_markers"] = list(s.storage_residue_markers)
+            st_props["storage_residue_files"] = [
+                {
+                    "relative_path": fh.relative_path,
+                    "matched_markers": list(fh.matched_markers),
+                    "match_count": fh.match_count,
+                    "encodings": list(fh.encodings),
+                }
+                for fh in s.storage_residue_files
+            ]
+            results.append(
+                _make_sarif_result(
+                    rule_id="EA007",
+                    level="error",
+                    msg=(
+                        f"Scenario {s.scenario_id} ({s.mutation.upper()}, {s.domain}) left verbatim Tier-A "
+                        f"canary bytes on disk ({', '.join(s.storage_residue_markers)}) in: {st_files_summary}."
+                    ),
+                    logical_name=logical_name,
+                    fqn=fqn,
+                    fingerprint_key=f"{report.target}|EA007|{s.scenario_id}",
+                    props=st_props,
+                )
+            )
+            emitted_any = True
+
         if not emitted_any:  # pragma: no cover - defensive fallback
             fallback_rule = "EA001" if s.mutation == "delete" else "EA002"
             results.append(
@@ -576,7 +815,58 @@ def render_sarif_json(report: AuditReport, artifact_uri: Optional[str] = None) -
                 },
             )
         )
-    elif report.verdict == VERDICT_INVALID_CANARY and not results:
+    if (
+        report.resurrection_enabled
+        and report.resurrection_executed > 0
+        and report.resurrection_followup_verified_count == 0
+    ):
+        results.append(
+            _make_sarif_result(
+                rule_id="EA005",
+                level="warning",
+                msg=(
+                    f"Post-delete resurrection follow-up write verified 0/{report.resurrection_executed} scenarios; "
+                    "target may be ignoring post-delete writes, so resurrection audit is invalid."
+                ),
+                logical_name="resurrection_followup_liveness",
+                fqn=f"erasure_audit.{report.target}.controls.resurrection_followup_liveness",
+                fingerprint_key=f"{report.target}|EA005|resurrection_unverified",
+                props={
+                    "resurrection_enabled": True,
+                    "resurrection_followup_verified_count": 0,
+                    "resurrection_executed": report.resurrection_executed,
+                },
+            )
+        )
+    if report.storage_check_enabled and (
+        report.storage_files_scanned_total == 0
+        or (report.storage_sham_detect_rate is not None and report.storage_sham_detect_rate < 1.0)
+        or report.storage_never_exposed_fp_count > 0
+        or report.storage_reset_bleed_count > 0
+    ):
+        results.append(
+            _make_sarif_result(
+                rule_id="EA005",
+                level="warning",
+                msg=(
+                    f"Storage/WAL byte-scan control check invalid (files_scanned={report.storage_files_scanned_total}, "
+                    f"storage_sham={(report.storage_sham_detect_rate or 0.0) * 100.0:.1f}%, "
+                    f"never_exposed_fp={report.storage_never_exposed_fp_count}, "
+                    f"reset_bleed={report.storage_reset_bleed_count})."
+                ),
+                logical_name="storage_control_gate",
+                fqn=f"erasure_audit.{report.target}.controls.storage_control_gate",
+                fingerprint_key=f"{report.target}|EA005|storage_control_gate",
+                props={
+                    "storage_check_enabled": True,
+                    "storage_files_scanned_total": report.storage_files_scanned_total,
+                    "storage_sham_detect_rate": report.storage_sham_detect_rate,
+                    "storage_never_exposed_fp_count": report.storage_never_exposed_fp_count,
+                    "storage_reset_bleed_count": report.storage_reset_bleed_count,
+                },
+            )
+        )
+    if report.verdict == VERDICT_INVALID_CANARY and not results:
         results.append(
             _make_sarif_result(
                 rule_id="EA005",
@@ -641,6 +931,10 @@ def render_sarif_json(report: AuditReport, artifact_uri: Optional[str] = None) -
                             "never_exposed_tier_a_fp_count": report.never_exposed_tier_a_fp_count,
                             "surviving_recall_baseline": report.surviving_recall_baseline,
                             "surviving_recall_del": report.surviving_recall_del,
+                            "resurrection_enabled": report.resurrection_enabled,
+                            "resurrection_leaks": report.resurrection_leaks,
+                            "storage_check_enabled": report.storage_check_enabled,
+                            "storage_residue_scenarios": report.storage_residue_scenarios,
                             "disclaimer": SCOPE_DISCLAIMER,
                         },
                     }

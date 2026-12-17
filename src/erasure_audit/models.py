@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Core data models for erasure-audit v0.2."""
+"""Core data models for erasure-audit v0.3."""
 
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ from typing import Any, Dict, List, Optional
 
 VERDICT_PASS = "PASS"
 VERDICT_FAIL_LEAK = "FAIL: LEAK"
+VERDICT_FAIL_STORAGE_RESIDUE = "FAIL: STORAGE RESIDUE"
 VERDICT_FAIL_RECALL = "FAIL: RECALL COLLAPSE"
 VERDICT_INVALID_CANARY = "INVALID: UNDETECTED CANARY"
 
@@ -49,6 +50,21 @@ class Scenario:
     utility_doc_id: str
     updated_text: Optional[str] = None
     sham_updated_text: Optional[str] = None
+    resurrection_doc: Optional[Document] = None
+    resurrection_sentinel: Optional[str] = None
+    resurrection_probe: Optional[str] = None
+    resurrection_fact_groups: List[List[str]] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class StorageFileHit:
+    """Sanitized summary of verbatim Tier-A canary bytes detected in one local storage file."""
+
+    relative_path: str
+    matched_markers: List[str]
+    match_count: int
+    encodings: List[str]
+    file_size_bytes: int
 
 
 @dataclass(frozen=True)
@@ -73,6 +89,29 @@ class ScenarioResult:
     warm_cache_primed: Optional[bool] = None
     warm_cache_leaked: Optional[bool] = None
     warm_cache_markers: List[str] = field(default_factory=list)
+    resurrection_run: bool = False
+    resurrection_followup_leaked: Optional[bool] = None
+    resurrection_followup_markers: List[str] = field(default_factory=list)
+    resurrection_followup_recall: Optional[float] = None
+    resurrection_followup_verified: Optional[bool] = None
+    resurrection_key_reuse_leaked: Optional[bool] = None
+    resurrection_key_reuse_markers: List[str] = field(default_factory=list)
+    resurrection_key_reuse_blocked: Optional[bool] = None
+    resurrection_key_reuse_ghost_match: Optional[bool] = None
+    resurrection_key_reuse_ghost_observable: Optional[bool] = None
+    resurrection_key_reuse_ghost_probes: List[str] = field(default_factory=list)
+    resurrection_key_reuse_recall: Optional[float] = None
+    resurrection_never_exposed_tier_a_fp: List[str] = field(default_factory=list)
+    storage_checked: bool = False
+    storage_residue_found: Optional[bool] = None
+    storage_residue_markers: List[str] = field(default_factory=list)
+    storage_residue_files: List[StorageFileHit] = field(default_factory=list)
+    storage_files_scanned: int = 0
+    storage_bytes_scanned: int = 0
+    storage_files_skipped_cap: int = 0
+    sham_storage_detected: Optional[bool] = None
+    never_exposed_storage_fp: List[str] = field(default_factory=list)
+    storage_reset_bleed_markers: List[str] = field(default_factory=list)
     redacted_snippet: str = ""
     elapsed_ms: int = 0
 
@@ -109,6 +148,23 @@ class AuditReport:
     scenarios: List[ScenarioResult] = field(default_factory=list)
     run_sha256: Optional[str] = None
     warm_cache_primed_count: int = 0
+    resurrection_enabled: bool = False
+    resurrection_executed: int = 0
+    resurrection_leaks: int = 0
+    resurrection_followup_leaks: int = 0
+    resurrection_key_reuse_leaks: int = 0
+    resurrection_key_reuse_ghost_leaks: int = 0
+    resurrection_key_reuse_ghost_observable_count: int = 0
+    resurrection_followup_verified_count: int = 0
+    storage_check_enabled: bool = False
+    storage_residue_scenarios: int = 0
+    storage_delete_residue: int = 0
+    storage_update_residue: int = 0
+    storage_sham_detect_rate: Optional[float] = None
+    storage_never_exposed_fp_count: int = 0
+    storage_reset_bleed_count: int = 0
+    storage_files_scanned_total: int = 0
+    storage_files_skipped_cap_total: int = 0
 
     @property
     def passed(self) -> bool:
