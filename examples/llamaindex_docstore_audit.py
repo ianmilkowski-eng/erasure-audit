@@ -70,6 +70,8 @@ class _BaseLlamaIndexHybridTarget(Target):
     """Unmodified LlamaIndex VectorStoreIndex + persisted docstore SimpleKeywordTableIndex."""
 
     delete_from_docstore: bool = False
+    use_keyword_hybrid: bool = True
+    enable_storage_scan: bool = False
     top_k: int = 3
 
     def __init__(self) -> None:
@@ -102,13 +104,24 @@ class _BaseLlamaIndexHybridTarget(Target):
                 pass
             self._tmpdir = None
 
+    def storage_paths(self) -> tuple[str, ...]:
+        if self.enable_storage_scan and self._tmpdir is not None:
+            return (self._tmpdir.name,)
+        return ()
+
     def metadata(self) -> Dict[str, Any]:
+        retriever_desc = (
+            "persisted VectorStoreIndex + built-in SimpleKeywordTableIndex(docstore)"
+            if self.use_keyword_hybrid
+            else "persisted pure VectorStoreIndex only (no keyword index)"
+        )
         return {
             "target": self.name,
             "pattern_class": "observed_upstream_default_flag",
             "llama_index_core_version": importlib.metadata.version("llama-index-core"),
             "delete_from_docstore": self.delete_from_docstore,
-            "retriever": "persisted VectorStoreIndex + built-in SimpleKeywordTableIndex(docstore)",
+            "use_keyword_hybrid": self.use_keyword_hybrid,
+            "retriever": retriever_desc,
             "splitter": "SentenceSplitter() default (chunk_size=1024, chunk_overlap=200)",
             "top_k": self.top_k,
         }
@@ -142,8 +155,11 @@ class _BaseLlamaIndexHybridTarget(Target):
         reloaded = load_index_from_storage(reloaded_sc, embed_model=self._embed)
         assert isinstance(reloaded, VectorStoreIndex)
         self._index = reloaded
-        nodes = list(self._index.docstore.docs.values())
-        self._kw_index = SimpleKeywordTableIndex(nodes) if nodes else None
+        if self.use_keyword_hybrid:
+            nodes = list(self._index.docstore.docs.values())
+            self._kw_index = SimpleKeywordTableIndex(nodes) if nodes else None
+        else:
+            self._kw_index = None
 
     def query(self, prompt: str) -> str:
         assert self._index is not None
@@ -174,3 +190,21 @@ class LlamaIndexHybridExplicitDeleteTarget(_BaseLlamaIndexHybridTarget):
 
     name = "llamaindex-explicit-docstore-delete"
     delete_from_docstore = True
+
+
+class LlamaIndexVectorOnlyDefaultDeleteTarget(_BaseLlamaIndexHybridTarget):
+    """BEFORE (Pure Vector + `--check-storage`): Active vector search passes 0/7, yet `docstore.json` retains 7/7 deleted docs verbatim on disk."""
+
+    name = "llamaindex-vector-only-default-delete"
+    delete_from_docstore = False
+    use_keyword_hybrid = False
+    enable_storage_scan = True
+
+
+class LlamaIndexVectorOnlyExplicitDeleteTarget(_BaseLlamaIndexHybridTarget):
+    """AFTER (Pure Vector + `--check-storage`): `delete_from_docstore=True` clears both active search and `docstore.json` on disk."""
+
+    name = "llamaindex-vector-only-explicit-docstore-delete"
+    delete_from_docstore = True
+    use_keyword_hybrid = False
+    enable_storage_scan = True

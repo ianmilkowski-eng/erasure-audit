@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Tests for normalization, word boundaries, 4-state verdicts, warm cache, and scenario linters."""
+"""Tests for normalization, word boundaries, 5-state verdicts, warm cache, and scenario linters."""
 
 from __future__ import annotations
 

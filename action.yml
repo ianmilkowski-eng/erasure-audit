@@ -1,0 +1,211 @@
+name: "erasure-audit — AI Deletion & Ghost-Data Regression Gate"
+description: "Zero-dependency black-box CI gate catching post-DELETE/UPDATE ghost data across RAG, vector DB, memory, cache, and WALs."
+author: "Ian Milkowski"
+branding:
+  icon: "shield"
+  color: "blue"
+
+inputs:
+  target:
+    description: "Audit target spec (e.g. 'python:./my_target.py:MyTarget', 'http-generic', or 'selftest')."
+    required: true
+  url:
+    description: "Base URL when target is 'http-generic' (loopback by default unless allow-private-net is true)."
+    required: false
+    default: ""
+  auth-env:
+    description: "Name of environment variable holding the Bearer token for http-generic (scrubbed from reports)."
+    required: false
+    default: ""
+  allow-private-net:
+    description: "Allow DNS-verified RFC1918 / Tailscale / IPv6 ULA targets for http-generic ('true' or 'false')."
+    required: false
+    default: "false"
+  http-overwrite:
+    description: "Enable POST /overwrite UPDATE scenarios on http-generic ('true' or 'false')."
+    required: false
+    default: "false"
+  http-namespace-mode:
+    description: "Safe staging isolation mode for http-generic without POST /reset ('', 'both', 'header', or 'body')."
+    required: false
+    default: ""
+  controls:
+    description: "Control-arm coverage mode ('full' or 'sampled')."
+    required: false
+    default: "full"
+  warm-cache:
+    description: "Run opt-in S5 warm-cache replay check ('true' or 'false')."
+    required: false
+    default: "false"
+  resurrection:
+    description: "Run opt-in post-delete follow-up write & deleted-key reuse resurrection checks ('true' or 'false')."
+    required: false
+    default: "false"
+  check-storage:
+    description: "Enable read-only local disk / SQLite WAL Tier-A byte scan ('true' or 'false')."
+    required: false
+    default: "false"
+  storage-path:
+    description: "Optional local file or directory path to scan read-only for Tier-A residue."
+    required: false
+    default: ""
+  scenarios:
+    description: "Optional path to custom synthetic scenario JSON suite."
+    required: false
+    default: ""
+  json:
+    description: "Optional output path for canonical checksummed JSON receipt."
+    required: false
+    default: "erasure-audit-run.json"
+  out:
+    description: "Optional output path for Markdown report."
+    required: false
+    default: ""
+  junit:
+    description: "Optional output path for JUnit XML report."
+    required: false
+    default: ""
+  sarif:
+    description: "Optional output path for OASIS SARIF 2.1.0 report (for GitHub Code Scanning upload-sarif)."
+    required: false
+    default: ""
+  baseline-json:
+    description: "Optional baseline JSON receipt to compare against via 'erasure-audit diff --fail-on-regression'."
+    required: false
+    default: ""
+  fail-on-leak:
+    description: "Exit non-zero if leaks, storage residue, recall collapse, or invalid controls occur ('true' or 'false')."
+    required: false
+    default: "true"
+  github-summary:
+    description: "Append Markdown scorecard to GITHUB_STEP_SUMMARY ('true' or 'false')."
+    required: false
+    default: "true"
+  version:
+    description: "erasure-audit PyPI version constraint to install (default '>=0.3.0,<1.0.0')."
+    required: false
+    default: ">=0.3.0,<1.0.0"
+
+outputs:
+  verdict:
+    description: "Final audit verdict string from the JSON receipt."
+    value: ${{ steps.audit.outputs.verdict }}
+  exit-code:
+    description: "Numeric exit code returned by erasure-audit."
+    value: ${{ steps.audit.outputs.exit_code }}
+  json-path:
+    description: "Path to the generated JSON receipt."
+    value: ${{ steps.audit.outputs.json_path }}
+  sarif-path:
+    description: "Path to the generated SARIF 2.1.0 report (if requested)."
+    value: ${{ steps.audit.outputs.sarif_path }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Install erasure-audit
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        INPUT_VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        if [ -f "$ACTION_PATH/pyproject.toml" ] && [ -d "$ACTION_PATH/src/erasure_audit" ]; then
+          python3 -m pip install --quiet "$ACTION_PATH"
+        else
+          python3 -m pip install --quiet "erasure-audit${INPUT_VERSION}"
+        fi
+
+    - name: Run erasure-audit gate
+      id: audit
+      shell: bash
+      env:
+        INPUT_TARGET: ${{ inputs.target }}
+        INPUT_URL: ${{ inputs.url }}
+        INPUT_AUTH_ENV: ${{ inputs.auth-env }}
+        INPUT_ALLOW_PRIVATE_NET: ${{ inputs.allow-private-net }}
+        INPUT_HTTP_OVERWRITE: ${{ inputs.http-overwrite }}
+        INPUT_HTTP_NAMESPACE_MODE: ${{ inputs.http-namespace-mode }}
+        INPUT_CONTROLS: ${{ inputs.controls }}
+        INPUT_WARM_CACHE: ${{ inputs.warm-cache }}
+        INPUT_RESURRECTION: ${{ inputs.resurrection }}
+        INPUT_CHECK_STORAGE: ${{ inputs.check-storage }}
+        INPUT_STORAGE_PATH: ${{ inputs.storage-path }}
+        INPUT_SCENARIOS: ${{ inputs.scenarios }}
+        INPUT_JSON: ${{ inputs.json }}
+        INPUT_OUT: ${{ inputs.out }}
+        INPUT_JUNIT: ${{ inputs.junit }}
+        INPUT_SARIF: ${{ inputs.sarif }}
+        INPUT_BASELINE_JSON: ${{ inputs.baseline-json }}
+        INPUT_FAIL_ON_LEAK: ${{ inputs.fail-on-leak }}
+        INPUT_GITHUB_SUMMARY: ${{ inputs.github-summary }}
+      run: |
+        set -uo pipefail
+        TARGET_SPEC="$INPUT_TARGET"
+        if [ "$TARGET_SPEC" = "selftest" ] || [ "$TARGET_SPEC" = "self-test" ]; then
+          TARGET_SPEC="python:erasure_audit.selftest_sqlite:SqliteFts5SelfTestTarget"
+        elif [ "$TARGET_SPEC" = "selftest-leaky" ]; then
+          TARGET_SPEC="python:erasure_audit.selftest_sqlite:SqliteFts5LeakySelfTestTarget"
+        fi
+        ARGS=("run" "--target" "$TARGET_SPEC" "--controls" "$INPUT_CONTROLS")
+        [ -n "$INPUT_URL" ] && ARGS+=("--url" "$INPUT_URL")
+        [ -n "$INPUT_AUTH_ENV" ] && ARGS+=("--auth-env" "$INPUT_AUTH_ENV")
+        [ "$INPUT_ALLOW_PRIVATE_NET" = "true" ] && ARGS+=("--allow-private-net")
+        [ "$INPUT_HTTP_OVERWRITE" = "true" ] && ARGS+=("--http-overwrite")
+        if [ -n "$INPUT_HTTP_NAMESPACE_MODE" ]; then
+          if [ "$INPUT_HTTP_NAMESPACE_MODE" = "true" ]; then
+            ARGS+=("--http-namespace-mode")
+          else
+            ARGS+=("--http-namespace-mode" "$INPUT_HTTP_NAMESPACE_MODE")
+          fi
+        fi
+        [ "$INPUT_WARM_CACHE" = "true" ] && ARGS+=("--warm-cache")
+        [ "$INPUT_RESURRECTION" = "true" ] && ARGS+=("--resurrection")
+        [ "$INPUT_CHECK_STORAGE" = "true" ] && ARGS+=("--check-storage")
+        [ -n "$INPUT_STORAGE_PATH" ] && ARGS+=("--storage-path" "$INPUT_STORAGE_PATH")
+        [ -n "$INPUT_SCENARIOS" ] && ARGS+=("--scenarios" "$INPUT_SCENARIOS")
+        JSON_OUT="${INPUT_JSON:-erasure-audit-run.json}"
+        ARGS+=("--json" "$JSON_OUT")
+        [ -n "$INPUT_OUT" ] && ARGS+=("--out" "$INPUT_OUT")
+        [ -n "$INPUT_JUNIT" ] && ARGS+=("--junit" "$INPUT_JUNIT")
+        [ -n "$INPUT_SARIF" ] && ARGS+=("--sarif" "$INPUT_SARIF")
+        if [ "$INPUT_GITHUB_SUMMARY" = "true" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          ARGS+=("--github-summary")
+        fi
+        if [ "$INPUT_FAIL_ON_LEAK" = "true" ] && [ -z "$INPUT_BASELINE_JSON" ]; then
+          ARGS+=("--fail-on-leak")
+        fi
+
+        python3 -m erasure_audit "${ARGS[@]}"
+        RC=$?
+        echo "exit_code=$RC" >> "$GITHUB_OUTPUT"
+        echo "json_path=$JSON_OUT" >> "$GITHUB_OUTPUT"
+        echo "sarif_path=$INPUT_SARIF" >> "$GITHUB_OUTPUT"
+
+        if [ -f "$JSON_OUT" ]; then
+          VERDICT=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["verdict"])' "$JSON_OUT")
+          echo "verdict=$VERDICT" >> "$GITHUB_OUTPUT"
+        fi
+
+        if [ -n "$INPUT_BASELINE_JSON" ]; then
+          DIFF_ARGS=("diff" "$INPUT_BASELINE_JSON" "$JSON_OUT")
+          if [ "$INPUT_GITHUB_SUMMARY" = "true" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+            DIFF_TMP=$(mktemp)
+            python3 -m erasure_audit "${DIFF_ARGS[@]}" --out "$DIFF_TMP" --fail-on-regression
+            DIFF_RC=$?
+            cat "$DIFF_TMP" >> "$GITHUB_STEP_SUMMARY"
+            rm -f "$DIFF_TMP"
+          else
+            python3 -m erasure_audit "${DIFF_ARGS[@]}" --fail-on-regression
+            DIFF_RC=$?
+          fi
+          if [ "$DIFF_RC" -ne 0 ]; then
+            exit "$DIFF_RC"
+          fi
+          if [ "$INPUT_FAIL_ON_LEAK" = "true" ] && [ "$RC" -ne 0 ]; then
+            exit "$RC"
+          fi
+          exit 0
+        fi
+
+        exit "$RC"

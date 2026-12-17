@@ -33,6 +33,16 @@ jobs:
       - name: Run zero-dep stdlib SQLite FTS5 internal self-test
         run: erasure-audit self-test
 
+      - name: Dogfood composite GitHub Action (action.yml) and Step Summary
+        uses: ./
+        with:
+          target: selftest
+          resurrection: "true"
+          json: /tmp/ci-selftest-run.json
+          sarif: /tmp/ci-selftest.sarif
+          fail-on-leak: "true"
+          github-summary: "true"
+
       - name: Verify committed run artifacts
         run: |
           for f in runs/*.json; do

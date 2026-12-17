@@ -83,7 +83,7 @@ class _BaseMem0InferTarget(Target):
                 "config": {
                     "model": self.llm_model,
                     "temperature": 0.0,
-                    "max_tokens": 1500,
+                    "max_tokens": 4096,
                     "ollama_base_url": self._base_url,
                 },
             },
@@ -200,3 +200,15 @@ class Mem0DeleteBeforeAddTarget(_BaseMem0InferTarget):
 
     name = "mem0-infer-delete-before-update"
     delete_before_update = True
+
+
+class Mem0HistoryDbResidueTarget(_BaseMem0InferTarget):
+    """STORAGE AUDIT (`--check-storage`): Active `Memory.delete(mid)` clears `Memory.search()`, yet `history.db` retains deleted Tier-A text on disk (#7452)."""
+
+    name = "mem0-history-db-residue"
+    delete_before_update = True
+
+    def storage_paths(self) -> tuple[str, ...]:
+        if self._tmpdir is not None:
+            return (str(Path(self._tmpdir.name) / "history.db"),)
+        return ()

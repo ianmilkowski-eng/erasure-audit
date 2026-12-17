@@ -64,7 +64,7 @@ def _get_embedding_fn() -> DefaultEmbeddingFunction:
     return _SHARED_EF
 
 
-def _chunk_text(text: str, chunk_size: int = 500) -> List[str]:
+def _chunk_text(text: str, chunk_size: int = 1500) -> List[str]:
     cleaned = text.strip()
     if not cleaned:
         return []
@@ -92,7 +92,7 @@ class _BaseLangChainOllamaRagTarget(Target):
     invalidate_cache_on_mutation: bool = False
     model: str = os.environ.get("ERASURE_AUDIT_OLLAMA_MODEL", "qwen2.5:3b")
     ollama_url: str = os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434")
-    chunk_size: int = 500
+    chunk_size: int = 1500
     top_k: int = 3
     num_predict: int = 160
 

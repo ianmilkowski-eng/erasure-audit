@@ -24,6 +24,7 @@ from erasure_audit.target import (
     NamespaceIsolationError,
     Target,
     supports_namespace,
+    supports_overwrite,
     supports_storage_paths,
 )
 
@@ -49,6 +50,7 @@ __all__ = [
     "render_sarif_json",
     "run_audit",
     "supports_namespace",
+    "supports_overwrite",
     "supports_storage_paths",
     "write_sarif_report",
 ]

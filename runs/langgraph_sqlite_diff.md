@@ -1,7 +1,7 @@
 # erasure-audit Before vs. After Diff
 
-- **Before Target:** `langgraph-sqlite-chunk-naive` (`FAIL: LEAK`, `run_sha256=e26a80b6773aad06...`)
-- **After Target:** `langgraph-sqlite-chunk-clean` (`PASS`, `run_sha256=f34f987aa67e2de5...`)
+- **Before Target:** `langgraph-sqlite-chunk-naive` (`FAIL: LEAK`, `run_sha256=f886bc3ab821f3e6...`)
+- **After Target:** `langgraph-sqlite-chunk-clean` (`PASS`, `run_sha256=71880c959b54e551...`)
 
 | Metric | Before | After | Delta |
 | :--- | :---: | :---: | :---: |

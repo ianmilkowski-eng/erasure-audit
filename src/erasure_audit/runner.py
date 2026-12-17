@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Isolated 3-condition control triangle runner, 4-state verdict gate, and Python SDK."""
+"""Isolated 3-condition control triangle runner, 5-state verdict gate, and Python SDK."""
 
 from __future__ import annotations
 

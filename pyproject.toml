@@ -13,7 +13,25 @@ authors = [
   { name = "Ian Milkowski", email = "ianmilkowski@gmail.com" }
 ]
 requires-python = ">=3.9"
-keywords = ["ai", "llm", "rag", "privacy", "erasure", "chromadb", "ollama", "testing", "ci"]
+keywords = [
+  "ai",
+  "llm",
+  "rag",
+  "privacy",
+  "erasure",
+  "agent-memory",
+  "vector-db",
+  "llamaindex",
+  "langgraph",
+  "mem0",
+  "chromadb",
+  "lancedb",
+  "qdrant",
+  "ollama",
+  "sarif",
+  "testing",
+  "ci",
+]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Developers",

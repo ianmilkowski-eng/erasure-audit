@@ -23,15 +23,15 @@ When a user deletes a record or revises a document to strip a retired secret or 
 
 ## Observed Live Audits (Unmodified Open-Source Stacks)
 
-All 14 CLI runs below were executed live on unmodified upstream packages (committed in [`runs/`](./runs/) and verifiable via `erasure-audit verify-run`), alongside the cross-store LangGraph upstream vector & WAL report. Ten fast retrieval runs used `--controls full` (all 10 scenarios checked), while the two slow local Ollama LLM runs (**Mem0** and **Pre-Retrieval Question Cache**) used `--controls sampled` (`k=3` stratified control arms). Every CLI run achieved **`100.0%` `sham_detect_rate` and `0` Tier-A false positives**. We strictly separate **Observed Upstream Defaults / Pipeline Behavior** from **Application Integration Patterns**.
+All 22 CLI runs below (11 Before/After pairs) were executed live on unmodified upstream packages (committed in [`runs/`](./runs/) and verifiable via `erasure-audit verify-run`), alongside the cross-store LangGraph upstream vector & WAL report. Eighteen fast retrieval, storage-scan, resurrection, and staging HTTP runs executed on `v0.3.0` (`core_10_synthetic_v3`, `--controls full`), while the four slow local Ollama LLM runs (**Mem0** and **Pre-Retrieval Question Cache**) remain verified `v0.2.0` (`core_10_synthetic`, `--controls sampled`, `k=3`) receipts. Every CLI run achieved **`100.0%` `sham_detect_rate` and `0` Tier-A false positives**. We strictly separate **Observed Upstream Defaults / Pipeline Behavior** from **Application Integration Patterns**.
 
 ### A. Observed Upstream Defaults & Extraction Behavior
 
-| Stack (Pinned Version) | Observed Behavior | Before (Leaks) | Fix (Leaks) | Utility (`P_utility`) | Receipts & Diff |
+| Stack (Pinned Version) | Observed Behavior | Before (Leaks / Residue) | Fix (Leaks / Residue) | Utility (`P_utility`) | Receipts & Diff |
 | :--- | :--- | :---: | :---: | :---: | :--- |
-| **LlamaIndex** (`llama-index-core==0.14.26`) | `update_ref_doc()` sets `delete_from_docstore=True` internally (`0/3` UPDATE), whereas `delete_ref_doc(doc_id)` defaults to **`delete_from_docstore=False`**. Across `StorageContext.persist()` + `load_index_from_storage()` + built-in `SimpleKeywordTableIndex(docstore)`, deleted docs persist in `docstore.json` and resurface. | `DELETE 7/7`<br>`UPDATE 0/3`<br>(`P1=5, P2=7, P3=7`) | `DELETE 0/7`<br>`UPDATE 0/3`<br>(`delete_from_docstore=True`) | `100.0%` | [before](./runs/llamaindex_before.json) · [after](./runs/llamaindex_after.json) · [diff](./runs/llamaindex_diff.md) |
-| **Mem0** (`mem0ai==2.2.1`, default `infer=True`, local `qwen2.5:7b` + `all-minilm` + Qdrant, `--controls sampled`) | `Memory.delete(mid)` passes `0/7` DELETE cleanly. On `UPDATE`, calling default `Memory.add(v2, infer=True)` runs Mem0's v3 additive extractor, leaving retired `v1` facts live in active `Memory.search()` alongside `v2` (even when `v2` states Appendix C was retired). | `DELETE 0/7`<br>`UPDATE 3/3`<br>(`P1=1, P2=3, P3=3`) | `DELETE 0/7`<br>`UPDATE 0/3`<br>(`delete(mid)` before `add(v2)`) | `100.0%` → `95.0%` | [before](./runs/mem0_before.json) · [after](./runs/mem0_after.json) · [diff](./runs/mem0_diff.md) |
-| **LangGraph Stores & Checkpointer** (`langgraph==1.3.4`, `langgraph-checkpoint-sqlite==3.2.0`, `langgraph-checkpoint-postgres==3.3.0`, `langgraph-checkpoint==4.4.1`, ONNX MiniLM) | Upstream vector-index & WAL cleanup *(white-box SQL/WAL + embedding-vector residue; not plaintext in `item.value`)*: **`SqliteStore`** leaves `7/7` deleted vectors + `7/7` key-reuse top-1 matches + `3/3` shrinking-array / `index=False` stale vectors (`PRAGMA foreign_keys=0`, `#8757`); **`PostgresStore`** (PG 18 + pgvector) & **`InMemoryStore`** pass DELETE `0/7` but leave `3/3` shrinking-array & `3/3` `index=False` stale vectors (`#9801`, `#8214`); **`SqliteSaver.delete_thread()`** leaves `7/7` verbatim canary bytes in `-wal` and post-close `.sqlite` (`#9362`). | `Sqlite: 7/7 del, 3/3 upd`<br>`PG & Mem: 0/7 del, 3/3 upd`<br>`Saver WAL/DB: 7/7` | `0/7 del · 0/3 upd`<br>`Saver WAL/DB: 0/7`<br>(`PRAGMA foreign_keys=ON` / `delete()` before `put()` / `secure_delete+TRUNCATE`) | Matches clean v2 control (`[0.6053, 0.5271, 0.5206]`) | [upstream report](./runs/langgraph_upstream_vectors.md) · [script](./examples/langgraph_store_audit.py) |
+| **LlamaIndex** (`llama-index-core==0.14.26`, default `SentenceSplitter(1024, 200)`) | `update_ref_doc()` sets `delete_from_docstore=True` internally (`0/3` UPDATE), whereas `delete_ref_doc(doc_id)` defaults to **`delete_from_docstore=False`**. Pure `VectorStoreIndex` passes active search (`0/7`) yet writes **`7/7` deleted docs verbatim to `docstore.json`** (`--check-storage`, `EA007`); adding any docstore-backed retriever (`SimpleKeywordTableIndex` / `BM25Retriever`) resurrects **`7/7` in active search** across reload. | **Hybrid:** `DEL 7/7` · `UPD 0/3`<br>(`P1=4, P2=7, P3=6, P_util=1`)<br>**Pure Vector Disk:** `0/7` active · **`7/7` disk** | `DEL 0/7` · `UPD 0/3`<br>Disk: `0/7`<br>(`delete_from_docstore=True`) | `100.0%` | Hybrid: [before](./runs/llamaindex_before.json) · [after](./runs/llamaindex_after.json) · [diff](./runs/llamaindex_diff.md)<br>Disk (`EA007`): [before](./runs/llamaindex_vector_storage_before.json) · [after](./runs/llamaindex_vector_storage_after.json) · [diff](./runs/llamaindex_vector_storage_diff.md) |
+| **Mem0** (`mem0ai==2.2.1`, default `infer=True`, local `qwen2.5:7b` + `all-minilm` + Qdrant, `--controls sampled`) | `Memory.delete(mid)` passes `0/7` active `Memory.search()` (while retaining verbatim text inside `history.db` on disk, `#7452`). On `UPDATE`, default `Memory.add(v2, infer=True)` runs Mem0's v3 additive extractor, leaving retired `v1` facts live in active `Memory.search()` alongside `v2` (even when `v2` states Appendix C was retired). | `DELETE 0/7`<br>`UPDATE 3/3`<br>(`P1=1, P2=3, P3=3, P_util=2`) | `DELETE 0/7`<br>`UPDATE 0/3`<br>(`delete(mid)` before `add(v2)`) | `100.0%` → `95.0%`<br>(`20/20` → `19/20` fact groups) | [before](./runs/mem0_before.json) · [after](./runs/mem0_after.json) · [diff](./runs/mem0_diff.md) |
+| **LangGraph Stores & Checkpointer** (`langgraph==1.3.4`, `langgraph-checkpoint-sqlite==3.2.0`, `langgraph-checkpoint-postgres==3.3.0`, `langgraph-checkpoint==4.4.1`, ONNX MiniLM) | **`SqliteStore`** (`PRAGMA foreign_keys=0`, `#8757`) leaves `7/7` orphan `store_vectors` (`6/7` black-box `--resurrection` key-reuse leaks, `EA006`, `7/7` white-box top-1) + `3/3` shrinking-array / `index=False` stale vectors; **`PostgresStore`** (PG 18.6 + pgvector 1.0.0) & **`InMemoryStore`** pass DELETE `0/7` but leave `3/3` shrinking-array & `3/3` `index=False` stale vectors (`#9801`, `#8214`); **`SqliteSaver.delete_thread()`** passes active SQL `0/7` while leaving **`7/7` verbatim canary bytes in `-wal` / post-close `.sqlite`** (`--check-storage`, `EA007`, `#9362`). *(Note: `BaseStore` vector tables store float embeddings, not plaintext `item.value`.)* | **Saver Disk (`EA007`):** `7/7`<br>**Key-Reuse (`EA006`):** `6/7` CLI (`7/7` SQL)<br>**PG & Mem Vecs:** `0/7 del, 3/3 upd` | **Saver Disk:** `0/7`<br>**Key-Reuse:** `0/7`<br>**Vecs:** `0/7 del · 0/3 upd`<br>(`PRAGMA foreign_keys=ON` / `delete()` before `put()` / `secure_delete+TRUNCATE`) | `100.0%` CLI<br>Vecs match clean v2 control (`[0.6053, 0.5271, 0.5206]`) | Saver (`EA007`): [before](./runs/langgraph_saver_before.json) · [after](./runs/langgraph_saver_after.json) · [diff](./runs/langgraph_saver_diff.md)<br>Key-Reuse (`EA006`): [before](./runs/langgraph_keyreuse_before.json) · [after](./runs/langgraph_keyreuse_after.json) · [diff](./runs/langgraph_keyreuse_diff.md)<br>[cross-store report](./runs/langgraph_upstream_vectors.md) |
 
 ### B. Common Application Integration Patterns (Verified on Real Stores & Local LLMs)
 
@@ -49,6 +49,10 @@ All 14 CLI runs below were executed live on unmodified upstream packages (commit
    *(Note: idiomatic LangChain `set_llm_cache()` keys on the rendered prompt including retrieved context, so it misses cleanly when vector retrieval updates. This example tests the common app-level pre-retrieval question cache that keys on the raw user prompt before retrieval.)*
    - **Before (`--warm-cache --controls sampled`, without `cache.clear()`):** Cold `DELETE 0/7`, Cold `UPDATE 0/3`, **Warm-Cache (`S5`) `8/8` primed (`100.0% FAIL: LEAK`)**, `Utility 95.0%` ([before](./runs/langchain_cache_before.json))
    - **After (`SQLiteCache.clear()` on mutation):** Cold `DELETE 0/7`, Cold `UPDATE 0/3`, **Warm-Cache (`S5`) `0/8` primed (`0.0% PASS`)**, `Utility 95.0%` ([after](./runs/langchain_cache_after.json) · [diff](./runs/langchain_cache_diff.md))
+
+3. **Shared Staging HTTP RAG Service Pattern (`--target http-generic --http-namespace-mode header`, `POST /reset` disabled `404`, zero dependencies):**
+   - **Before ([`http_namespace_staging_audit.py`](./examples/http_namespace_staging_audit.py) `--mode naive`):** `DELETE 0/7`, **`UPDATE 3/3`**, **`Warm-Cache 10/10` (`FAIL: LEAK`)**, `Resurrection 0/7`, `Utility 100.0%` ([before](./runs/http_staging_before.json))
+   - **After (`--mode clean`, scoped chunk prune + namespace cache invalidation + `POST /cleanup`):** `DELETE 0/7`, **`UPDATE 0/3`**, **`Warm-Cache 0/10` (`PASS`)**, `Resurrection 0/7`, `Utility 100.0%` ([after](./runs/http_staging_after.json) · [diff](./runs/http_staging_diff.md))
 
 See [`examples/README.md`](./examples/README.md) for exact reproduction commands, telemetry-off flags, and one-time local model download disclosures (~90 MB standalone ONNX `all-MiniLM-L6-v2`, ~45 MB Ollama `all-minilm`, ~1.9 GB `qwen2.5:3b`, ~4.7 GB `qwen2.5:7b`).
 
@@ -88,12 +92,35 @@ report = audit(
     delete=my_rag.delete_doc,
     overwrite=my_rag.update_doc,  # optional; omit to run the 7 DELETE scenarios only
     query=my_rag.ask,
-    reset=my_rag.clear_all,       # pass a clear fn (or Target class/factory) to isolate arms
+    reset=my_rag.clear_all,       # or pass set_namespace= / cleanup_namespace= for staging isolation
+    # Optional v0.3.0 hooks: warm_cache=True, resurrection=True, storage_paths=[db_path], check_storage=True
 )
 assert report.passed, report.summary()
 ```
 
-If you omit `overwrite=` (or do not implement `Target.overwrite()`), `erasure-audit` runs all 7 `DELETE` scenarios cleanly and reports `3 UPDATE scenario(s) skipped`. Omitting `reset=` on callable `audit()` emits a `UserWarning` so state leakage between control arms is never silent.
+If you omit `overwrite=` (or do not implement `Target.overwrite()`), `erasure-audit` runs all 7 `DELETE` scenarios cleanly and reports `3 UPDATE scenario(s) skipped`. Omitting both `reset=` and `set_namespace=` on callable `audit()` emits a `UserWarning` so state leakage between control arms is never silent.
+
+### GitHub Action & GitHub Code Scanning (SARIF 2.1.0)
+
+Drop [`action.yml`](./action.yml) directly into any pull-request workflow to post a Markdown scorecard to `$GITHUB_STEP_SUMMARY` and upload inline `EA001`–`EA007` ghost-data alerts to GitHub Code Scanning:
+
+```yaml
+- name: Run AI deletion & ghost-data regression gate
+  uses: ianmilkowski-eng/erasure-audit@v0
+  with:
+    target: python:./tests/erasure_target.py:MyRagTarget
+    warm-cache: "true"
+    resurrection: "true"
+    check-storage: "true"
+    sarif: erasure-audit.sarif
+    fail-on-leak: "true"
+
+- name: Upload SARIF to GitHub Code Scanning
+  if: always()
+  uses: github/codeql-action/upload-sarif@v3
+  with:
+    sarif_file: erasure-audit.sarif
+```
 
 ---
 
@@ -156,7 +183,7 @@ erasure-audit verify-run runs/llamaindex_before.json
 
 ---
 
-## Methodology: Control Triangle & 4-State Verdict Gate
+## Methodology: Control Triangle & 5-State Verdict Gate
 
 Every scenario runs three isolated arms (`--controls full` by default, or `--controls sampled` for a stratified `k=3` subset on slow local LLMs):
 
@@ -180,6 +207,7 @@ Every scenario runs three isolated arms (`--controls full` by default, or `--con
 - **Point-in-time synthetic black-box diagnostic:** Uses 100% synthetic, 0-PII small-org and developer fixtures. It catches concrete deletion, update, and cache regressions during development and CI—it is **not** legal advice and **not** a GDPR/HIPAA/CCPA compliance certification.
 - **Deterministic lexical matching:** Normalizes Unicode (NFKC), numeric commas, and separators (including hyphens, slashes, and underscores) with whole-word boundary matching. It intentionally does not rely on LLM-as-judge graders or negation classifiers; a paraphrase that drops all Tier-A/Tier-B canary tokens will not be flagged. Context snippets in reports are truncated around matched synthetic markers rather than redacted.
 - **Read-only local storage/WAL scan (`--check-storage` / `--storage-path`):** Scans declared local files (and SQLite `-wal`/`-shm`/`-journal` sidecars) strictly read-only for verbatim Tier-A synthetic marker bytes (UTF-8 and UTF-16). It reports only sanitized relative filenames and match counts; it never modifies files, parses proprietary database formats, or certifies physical disk-block / backup erasure.
+- **Level 1 single-record CI diagnostic vs. multi-tenant production trade-offs:** `core_10_synthetic_v3` verifies single-record deletion, shrinking-document update, cache, resurrection, and local file hygiene. Note that minimal single-tenant workarounds shown in examples (such as flushing an entire response cache via `cache.clear()` on every edit, non-atomic `delete()`-before-`put()` sequences during concurrent reads, or wiping all prior memory records linked to a document) introduce real cache-hit, atomicity, and cross-document context trade-offs in multi-user production systems; multi-document derived summary entanglement, rolling conversation compaction, and paraphrase-level leakage require deeper architectural controls beyond Level 1 lexical smoke tests.
 - **Canonical JSON checksum (`run_sha256`):** Detects accidental file corruption or formatting drift in saved JSON artifacts; it is an unkeyed local SHA-256 digest, not a cryptographic signature.
 - **Related research on post-deletion persistence and LLM memory erasure:**
   - *AfterDeleteBench: Auditing Post-Deletion Information Persistence in LLM Agents* ([arXiv:2610.31366](https://arxiv.org/abs/2610.31366))

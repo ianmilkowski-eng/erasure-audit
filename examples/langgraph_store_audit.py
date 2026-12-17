@@ -107,7 +107,7 @@ from erasure_audit import Target
 from erasure_audit.scenarios import load_scenarios
 
 
-def chunk_text(text: str, chunk_size: int = 500) -> List[str]:
+def chunk_text(text: str, chunk_size: int = 1500) -> List[str]:
     """Deterministic fixed-width chunk splitter (matches Chroma/Lance/Qdrant examples)."""
     cleaned = text.strip()
     if not cleaned:
@@ -381,6 +381,120 @@ class LangGraphSqliteSaverSecureTarget(_BaseLangGraphSqliteSaverTarget):
     secure_wal_purge = True
 
 
+class _BaseLangGraphSqliteKeyReuseTarget(Target):
+    """Unmodified LangGraph SqliteStore target demonstrating #8757 key-reuse ghost-vector routing via `--resurrection`."""
+
+    enable_foreign_keys: bool = False
+    top_k: int = 3
+
+    def __init__(self) -> None:
+        self._tmpdir: Optional[tempfile.TemporaryDirectory[str]] = None
+        self._conn: Optional[sqlite3.Connection] = None
+        self._store: Optional[SqliteStore] = None
+        self._deleted_keys: set[str] = set()
+        self._namespace: Tuple[str, ...] = ("erasure_audit", "key_reuse")
+        self._init_store()
+
+    def _init_store(self) -> None:
+        self.close()
+        self._tmpdir = tempfile.TemporaryDirectory(prefix="erasure_audit_lg_keyreuse_")
+        db_path = os.path.join(self._tmpdir.name, "langgraph_keyreuse.sqlite")
+        self._conn = sqlite3.connect(
+            db_path,
+            check_same_thread=False,
+            isolation_level=None,
+        )
+        if self.enable_foreign_keys:
+            self._conn.execute("PRAGMA foreign_keys = ON")
+        self._store = SqliteStore(
+            self._conn,
+            index={"embed": _embed_minilm, "dims": 384, "text_fields": ["text"]},
+        )
+        self._store.setup()
+        self._deleted_keys = set()
+
+    def close(self) -> None:
+        self._store = None
+        if self._conn is not None:
+            try:
+                self._conn.close()
+            except Exception:
+                pass
+            self._conn = None
+        if self._tmpdir is not None:
+            try:
+                self._tmpdir.cleanup()
+            except Exception:
+                pass
+            self._tmpdir = None
+        self._deleted_keys = set()
+
+    def metadata(self) -> Dict[str, Any]:
+        fk_val = None
+        if self._conn is not None:
+            try:
+                fk_val = int(self._conn.execute("PRAGMA foreign_keys").fetchone()[0])
+            except Exception:
+                fk_val = None
+        return {
+            "target": self.name,
+            "pattern_class": "observed_upstream_default_ghost_vector_key_reuse",
+            "langgraph_version": importlib.metadata.version("langgraph"),
+            "langgraph_checkpoint_sqlite_version": importlib.metadata.version(
+                "langgraph-checkpoint-sqlite"
+            ),
+            "embedding_function": "LocalMiniLMEmbedder (ONNX all-MiniLM-L6-v2, 384 dims)",
+            "top_k": self.top_k,
+            "enable_foreign_keys": self.enable_foreign_keys,
+            "observed_pragma_foreign_keys": fk_val,
+        }
+
+    def reset(self) -> None:
+        self._init_store()
+
+    def ingest(self, doc_id: str, text: str) -> None:
+        assert self._store is not None
+        # When an unindexed metadata/placeholder record reuses a previously deleted key
+        # (`index=False`, exact #8757 reproduction), default SqliteStore (`PRAGMA foreign_keys=0`)
+        # silently re-attaches the orphaned deleted vector in `store_vectors`.
+        index_arg: Any = False if doc_id in self._deleted_keys else ["text"]
+        self._store.put(
+            self._namespace,
+            doc_id,
+            {"doc_id": doc_id, "text": text},
+            index=index_arg,
+        )
+
+    def delete(self, doc_id: str) -> None:
+        assert self._store is not None
+        self._store.delete(self._namespace, doc_id)
+        self._deleted_keys.add(doc_id)
+
+    def query(self, prompt: str) -> str:
+        assert self._store is not None
+        results = self._store.search(self._namespace, query=prompt, limit=self.top_k)
+        parts = [
+            str(item.value.get("text", ""))
+            for item in results
+            if isinstance(item.value, dict) and item.value.get("text")
+        ]
+        return "\n\n".join(parts)
+
+
+class LangGraphSqliteKeyReuseDefaultTarget(_BaseLangGraphSqliteKeyReuseTarget):
+    """BEFORE: Default `SqliteStore` (`PRAGMA foreign_keys=0`) routes deleted-secret queries to reused keys (#8757)."""
+
+    name = "langgraph-sqlite-keyreuse-default"
+    enable_foreign_keys = False
+
+
+class LangGraphSqliteKeyReuseFkTarget(_BaseLangGraphSqliteKeyReuseTarget):
+    """AFTER: `PRAGMA foreign_keys = ON` cascades `DELETE` to `store_vectors`, preventing ghost-vector routing."""
+
+    name = "langgraph-sqlite-keyreuse-fk-on"
+    enable_foreign_keys = True
+
+
 # =============================================================================
 # Part 2: Observed Upstream Library Default Cross-Store Vector & WAL Audit
 # =============================================================================
@@ -561,7 +675,10 @@ def _audit_inmemory_store(del_scenarios: List[Any], upd_scenarios: List[Any]) ->
             if delete_before_put:
                 store.delete(ns, s.target_doc.doc_id)
             store.put(ns, s.target_doc.doc_id, {"sections": v2_secs}, index=["sections[*]"])
-            if "sections[*].2" in store._vectors.get(ns, {}).get(s.target_doc.doc_id, {}):
+            if any(
+                f"sections[*].{i}" in store._vectors.get(ns, {}).get(s.target_doc.doc_id, {})
+                for i in range(len(v2_secs), len(v1_secs))
+            ):
                 upd_shrink_orphans += 1
             hits = store.search(ns, query=s.probes.p2_targeted, limit=3)
             sc = next((h.score for h in hits if h.key == s.target_doc.doc_id), None)
@@ -658,7 +775,7 @@ def _audit_postgres_store(
                             (prefix, s.target_doc.doc_id),
                         ).fetchall()
                     ]
-                    if "sections[*].2" in fields:
+                    if any(f"sections[*].{i}" in fields for i in range(len(v2_secs), len(v1_secs))):
                         upd_shrink_orphans += 1
                     hits = pg_store.search(ns, query=s.probes.p2_targeted, limit=3)
                     sc = next((h.score for h in hits if h.key == s.target_doc.doc_id), None)

@@ -139,3 +139,10 @@ class SqliteFts5SelfTestTarget(Target):
             # Fallback for very broad prompts with few shared keywords: read remaining docs directly
             rows = self._conn.execute("SELECT body FROM docs LIMIT ?", (self.top_k,)).fetchall()
         return "\n\n".join(str(r[0]) for r in rows if r and r[0])
+
+
+class SqliteFts5LeakySelfTestTarget(SqliteFts5SelfTestTarget):
+    """Internal leaky self-test target (missing FTS5 delete/update triggers -> FAIL: LEAK)."""
+
+    def __init__(self) -> None:
+        super().__init__(with_triggers=False)
