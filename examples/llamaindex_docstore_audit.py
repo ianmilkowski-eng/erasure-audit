@@ -1,26 +1,18 @@
 # SPDX-License-Identifier: MIT
-"""Flagship Example 3: Unmodified LlamaIndex `StorageContext.persist()` + Hybrid Retriever audit.
+"""Two LlamaIndex tests of what remains after a delete and reload.
 
-Demonstrates an observed upstream API default asymmetry in `llama-index-core==0.14.26`
-using 100% built-in LlamaIndex components across disk persistence and reload:
-- `VectorStoreIndex.update_ref_doc(doc)` internally passes `delete_from_docstore=True`,
-  so `UPDATE` chunk-shrink scenarios pass cleanly (`0/3` leaks).
-- However, `VectorStoreIndex.delete_ref_doc(ref_doc_id)` defaults to
-  `delete_from_docstore=False`. Pure vector retrieval drops the deleted nodes, yet
-  `storage_context.persist()` still serializes 100% of deleted nodes into `docstore.json`.
-  After reloading from disk (`load_index_from_storage`) and building LlamaIndex's built-in
-  `SimpleKeywordTableIndex` over the persisted `docstore` for hybrid retrieval, all 7
-  deleted documents resurface until the caller explicitly passes `delete_from_docstore=True`.
+With `llama-index-core==0.14.26`, `delete_ref_doc()` defaults to
+`delete_from_docstore=False`. The saved results show two different effects.
+- Vector search returned no deleted text in seven cases. The file scan found
+  identifying text in `docstore.json` in all seven. The scanner looks for
+  specific test markers and cannot establish how much of each document remains.
+- In a separate test, the example built a `SimpleKeywordTableIndex` from the
+  saved documents after reload. Hybrid search returned old text in all seven.
 
-Usage:
-    erasure-audit run \
-      --target python:./examples/llamaindex_docstore_audit.py:LlamaIndexHybridDefaultDeleteTarget \
-      --json runs/llamaindex_before.json --fail-on-leak
-    erasure-audit run \
-      --target python:./examples/llamaindex_docstore_audit.py:LlamaIndexHybridExplicitDeleteTarget \
-      --json runs/llamaindex_after.json --fail-on-leak
-    erasure-audit diff runs/llamaindex_before.json runs/llamaindex_after.json \
-      --out runs/llamaindex_diff.md --fail-on-regression
+With `delete_from_docstore=True`, both tests found zero matches in seven cases.
+`update_ref_doc()` uses that setting. None of the three edits leaked old text.
+
+See examples/README.md for setup, commands and expected results.
 """
 
 from __future__ import annotations
@@ -197,7 +189,7 @@ class LlamaIndexHybridExplicitDeleteTarget(_BaseLlamaIndexHybridTarget):
 
 
 class LlamaIndexVectorOnlyDefaultDeleteTarget(_BaseLlamaIndexHybridTarget):
-    """BEFORE (Pure Vector + `--check-storage`): Active vector search passes 0/7, yet `docstore.json` retains 7/7 deleted docs verbatim on disk."""
+    """BEFORE: Vector search had zero hits. The file scan found markers in all seven cases."""
 
     name = "llamaindex-vector-only-default-delete"
     delete_from_docstore = False
@@ -206,7 +198,7 @@ class LlamaIndexVectorOnlyDefaultDeleteTarget(_BaseLlamaIndexHybridTarget):
 
 
 class LlamaIndexVectorOnlyExplicitDeleteTarget(_BaseLlamaIndexHybridTarget):
-    """AFTER (Pure Vector + `--check-storage`): `delete_from_docstore=True` clears both active search and `docstore.json` on disk."""
+    """AFTER: With `delete_from_docstore=True`, neither check found a marker in seven cases."""
 
     name = "llamaindex-vector-only-explicit-docstore-delete"
     delete_from_docstore = True

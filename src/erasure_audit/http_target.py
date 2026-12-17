@@ -69,7 +69,10 @@ class HttpGenericTarget(Target):
         self._cleanup_supported: Optional[bool] = None
         self.timeout_s = float(timeout_s)
         self._auth_token: Optional[str] = None
-        self._opener = urllib.request.build_opener(_NoRedirectHandler())
+        # Connect directly to the validated service, even on hosts with a system proxy.
+        self._opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}), _NoRedirectHandler()
+        )
 
         if self.auth_env:
             token = os.environ.get(self.auth_env, "").strip()

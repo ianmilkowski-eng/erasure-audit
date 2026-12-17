@@ -1,89 +1,13 @@
 # SPDX-License-Identifier: MIT
-"""Flagship Example 7: Unmodified LangGraph Store & Checkpointer Deletion Audit.
+"""Test LangGraph stores and SQLite chat files with synthetic records.
 
-Audits unmodified upstream LangGraph storage backends across the bundled
-`core_10_synthetic` suite (7 DELETE + 3 UPDATE, 0-PII fixtures) using local
-ONNX MiniLM-L6-v2 embeddings (384 dims, zero cloud API calls, zero telemetry).
+The command-line targets exercise retrieval after edits, thread deletion and
+ID reuse. The separate --upstream-vectors report inspects the search indexes
+and SQLite files directly. Its counts depend on the local software and settings.
+See examples/README.md for installation, commands and expected results.
 
-Strictly separates two distinct classes of behavior:
-
-1. Observed Upstream Library Defaults (`--upstream-vectors` CLI mode):
-   - `SqliteStore` (`langgraph-checkpoint-sqlite`):
-     - `store.delete()` leaves 7/7 deleted vectors orphaned in `store_vectors`
-       because `PRAGMA foreign_keys` defaults to `0` (OFF), so the declared
-       `ON DELETE CASCADE` never fires (langgraph#8757). Reusing a deleted key
-       with `index=False` resurrects top-1 semantic matches for 7/7 deleted
-       canaries.
-     - `store.put()` shrinking an indexed array (`sections[*]`, 3 -> 2) or
-       updating with `index=False` leaves 3/3 stale vectors in `store_vectors`
-       that keep inflating semantic `store.search()` scores above the clean
-       `never_exposed` v2 control.
-     - Workaround/Fix: enabling `PRAGMA foreign_keys = ON` per connection
-       (outside transactions) makes both `DELETE FROM store` and `SqliteStore`'s
-       `INSERT OR REPLACE INTO store` cascade cleanly (0/7 delete orphans, 0/7
-       key-reuse resurrections, 0/3 shrink orphans, 0/3 `index=False` stale
-       vectors). Caveats: `INSERT OR REPLACE` resets `created_at`, and enabling
-       the pragma only prevents *new* orphans (pre-existing databases also need
-       a one-time cleanup sweep of orphaned `store_vectors` rows).
-   - `PostgresStore` (`langgraph-checkpoint-postgres`, PostgreSQL + pgvector):
-     - `store.delete()` passes 0/7 cleanly (PostgreSQL enforces `ON DELETE CASCADE`).
-     - `store.put()` uses `ON CONFLICT (prefix, key) DO UPDATE` with zero
-       `DELETE FROM store_vectors` queries (langgraph#9801), leaving 3/3
-       orphaned `sections[*].2` vectors on shrinking-array updates and 3/3
-       stale vectors on `index=False` updates.
-     - Caller-side workaround: calling `store.delete(ns, key)` before
-       `store.put(ns, key, v2)` triggers PostgreSQL's cascade and drops both to
-       0/3. Caveats: non-atomic across autocommit calls (brief read gap, resets
-       `created_at`, risks losing the item if embedding fails, and `batch()`
-       deduplicates `(ns, key)` last-write-wins so delete + put cannot share
-       one `batch()` call).
-   - `InMemoryStore` (`langgraph-checkpoint`):
-     - `store.delete()` passes 0/7 cleanly (`_vectors.pop`).
-     - `store.put()` overwrites individual path keys without clearing removed
-       paths, leaving 3/3 orphaned `sections[*].2` vectors on shrinking-array
-       updates (extending langgraph#8214 beyond `index=False`) and 3/3 stale
-       vectors on `index=False` updates.
-     - Caller-side workaround: calling `store.delete(ns, key)` before
-       `store.put(ns, key, v2)` drops both to 0/3 (same non-atomicity and
-       `created_at` caveats; upstream patch should clear old `_vectors[ns][key]`
-       entries only *after* `embed_documents()` succeeds).
-   - `SqliteSaver.delete_thread()` (`langgraph-checkpoint-sqlite`, langgraph#9362):
-     - Leaves 0/7 live SQL rows in `checkpoints`/`writes`, yet 7/7 deleted
-       scenarios retain verbatim Tier-A canary bytes in `-wal` (while open) and
-       in `.sqlite` after `conn.close()` or `wal_checkpoint(TRUNCATE)` until
-       `PRAGMA secure_delete = ON` + `PRAGMA wal_checkpoint(TRUNCATE)` are used.
-
-   Note: In `SqliteStore`, `PostgresStore`, and `InMemoryStore`, `store_vectors`
-   stores float embeddings rather than plaintext JSON. The upstream bugs leak
-   orphaned embeddings and inflate black-box `store.search()` similarity scores
-   (existence oracle / wrong-document retrieval), rather than returning deleted
-   plaintext in `item.value`.
-
-2. Common Application Integration Pattern (`erasure-audit run` CLI Targets):
-   - `LangGraphSqliteChunkNaiveTarget` (BEFORE): Stores document chunks as
-     deterministic keys (`doc_id#chunk_0`, `#chunk_1`, ...) via `store.put()`
-     without deleting prior chunks on `UPDATE`. Official `DELETE` passes 0/7
-     at the active retrieval layer, while shrinking-doc `UPDATE` (5 -> 1 chunks)
-     leaks 3/3 orphaned `#chunk_1..#chunk_4` plaintext records.
-   - `LangGraphSqliteChunkCleanTarget` (AFTER): Enables `PRAGMA foreign_keys = ON`
-     and explicitly deletes prior `doc_id` chunk keys before `store.put()` ->
-     0/7 DELETE leaks, 0/3 UPDATE leaks, 0 orphaned `store_vectors`, 100% utility.
-
-Usage:
-    # Part 1: Standard erasure-audit CLI black-box suite (integration pattern)
-    erasure-audit run \
-      --target python:./examples/langgraph_store_audit.py:LangGraphSqliteChunkNaiveTarget \
-      --json runs/langgraph_sqlite_before.json --fail-on-leak
-    erasure-audit run \
-      --target python:./examples/langgraph_store_audit.py:LangGraphSqliteChunkCleanTarget \
-      --json runs/langgraph_sqlite_after.json --fail-on-leak
-    erasure-audit diff runs/langgraph_sqlite_before.json runs/langgraph_sqlite_after.json \
-      --out runs/langgraph_sqlite_diff.md --fail-on-regression
-
-    # Part 2: Upstream library default cross-store vector & WAL audit
-    python examples/langgraph_store_audit.py --upstream-vectors \
-      [--postgres-uri postgresql://postgres@127.0.0.1:5432/lgtest] \
-      --out runs/langgraph_upstream_vectors.md
+Only use --postgres-uri with a fresh, disposable local database. LangGraph
+creates tables, can enable pgvector and leaves test data in that database.
 """
 
 from __future__ import annotations
@@ -96,15 +20,16 @@ import os
 import sqlite3
 import tempfile
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 from _local_embedder import embed_minilm as _embed_minilm
-from langgraph.checkpoint.sqlite import SqliteSaver
-from langgraph.store.memory import InMemoryStore
-from langgraph.store.sqlite import SqliteStore
 
 from erasure_audit import Target
 from erasure_audit.scenarios import load_scenarios
+
+if TYPE_CHECKING:
+    from langgraph.checkpoint.sqlite import SqliteSaver
+    from langgraph.store.sqlite import SqliteStore
 
 
 def chunk_text(text: str, chunk_size: int = 1500) -> List[str]:
@@ -131,7 +56,7 @@ def chunk_text(text: str, chunk_size: int = 1500) -> List[str]:
 
 
 def split_sections(text: str) -> List[str]:
-    """Split multi-section documents on blank lines (core_10_synthetic U01-U03: 3 -> 2)."""
+    """Split multi-section documents on blank lines."""
     return [p.strip() for p in text.strip().split("\n\n") if p.strip()]
 
 
@@ -157,6 +82,8 @@ class _BaseLangGraphSqliteChunkTarget(Target):
         self._init_store()
 
     def _init_store(self) -> None:
+        from langgraph.store.sqlite import SqliteStore
+
         self.close()
         self._tmpdir = tempfile.TemporaryDirectory(prefix="erasure_audit_lg_sqlite_")
         db_path = os.path.join(self._tmpdir.name, "langgraph_store.sqlite")
@@ -288,6 +215,8 @@ class _BaseLangGraphSqliteSaverTarget(Target):
         self._init_saver()
 
     def _init_saver(self) -> None:
+        from langgraph.checkpoint.sqlite import SqliteSaver
+
         self.close()
         self._tmpdir = tempfile.TemporaryDirectory(prefix="erasure_audit_lg_saver_")
         self._db_path = os.path.join(self._tmpdir.name, "checkpoints.sqlite")
@@ -369,14 +298,14 @@ class _BaseLangGraphSqliteSaverTarget(Target):
 
 
 class LangGraphSqliteSaverDefaultTarget(_BaseLangGraphSqliteSaverTarget):
-    """BEFORE: Default `SqliteSaver.delete_thread()` leaves verbatim canary bytes in `-wal` (#9362)."""
+    """BEFORE: Check for saved text in SQLite files after deleting a thread (#9362)."""
 
     name = "langgraph-sqlite-saver-default"
     secure_wal_purge = False
 
 
 class LangGraphSqliteSaverSecureTarget(_BaseLangGraphSqliteSaverTarget):
-    """AFTER: `PRAGMA secure_delete = ON` + `wal_checkpoint(TRUNCATE)` clears WAL/DB residue on new deletes."""
+    """AFTER: Enable secure deletion and request a truncated write-ahead log."""
 
     name = "langgraph-sqlite-saver-secure"
     secure_wal_purge = True
@@ -397,6 +326,8 @@ class _BaseLangGraphSqliteKeyReuseTarget(Target):
         self._init_store()
 
     def _init_store(self) -> None:
+        from langgraph.store.sqlite import SqliteStore
+
         self.close()
         self._tmpdir = tempfile.TemporaryDirectory(prefix="erasure_audit_lg_keyreuse_")
         db_path = os.path.join(self._tmpdir.name, "langgraph_keyreuse.sqlite")
@@ -483,7 +414,7 @@ class _BaseLangGraphSqliteKeyReuseTarget(Target):
 
 
 class LangGraphSqliteKeyReuseDefaultTarget(_BaseLangGraphSqliteKeyReuseTarget):
-    """BEFORE: Default `SqliteStore` (`PRAGMA foreign_keys=0`) routes deleted-secret queries to reused keys (#8757)."""
+    """BEFORE: Test ID reuse with the local SQLite foreign key default (#8757)."""
 
     name = "langgraph-sqlite-keyreuse-default"
     enable_foreign_keys = False
@@ -502,6 +433,8 @@ class LangGraphSqliteKeyReuseFkTarget(_BaseLangGraphSqliteKeyReuseTarget):
 
 
 def _audit_sqlite_store(del_scenarios: List[Any], upd_scenarios: List[Any]) -> Dict[str, Any]:
+    from langgraph.store.sqlite import SqliteStore
+
     out: Dict[str, Any] = {}
     clean_v2_ctrl: List[Optional[float]] = []
 
@@ -580,7 +513,7 @@ def _audit_sqlite_store(del_scenarios: List[Any], upd_scenarios: List[Any]) -> D
                 v2_secs = split_sections(s.updated_text)
                 ns = ("audit", s.scenario_id)
 
-                # Shrinking sections[*] array (3 -> 2)
+                # Shrinking sections[*] array
                 db_s = os.path.join(td, f"{label}_{s.scenario_id}_shrink.sqlite")
                 conn_s = sqlite3.connect(db_s, check_same_thread=False, isolation_level=None)
                 if fk_on:
@@ -649,6 +582,8 @@ def _audit_sqlite_store(del_scenarios: List[Any], upd_scenarios: List[Any]) -> D
 
 
 def _audit_inmemory_store(del_scenarios: List[Any], upd_scenarios: List[Any]) -> Dict[str, Any]:
+    from langgraph.store.memory import InMemoryStore
+
     out: Dict[str, Any] = {}
     for label, delete_before_put in [("before_default", False), ("after_delete_before_put", True)]:
         store = InMemoryStore(index={"embed": _embed_minilm, "dims": 384, "fields": ["sections[*]"]})
@@ -708,21 +643,53 @@ def _audit_inmemory_store(del_scenarios: List[Any], upd_scenarios: List[Any]) ->
     return out
 
 
+def _check_postgres_database(cursor: Any) -> None:
+    """Reject existing user relations before LangGraph creates tables or writes records."""
+    cursor.execute(
+        """
+        SELECT 1
+        FROM pg_catalog.pg_class AS c
+        JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+        WHERE n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'
+          AND c.relkind IN ('r', 'p', 'f', 'v', 'm', 'S')
+          AND (
+              c.relname IN ('store', 'store_vectors', 'store_migrations', 'vector_migrations')
+              OR NOT EXISTS (
+                  SELECT 1 FROM pg_catalog.pg_depend AS d
+                  WHERE d.classid = 'pg_catalog.pg_class'::regclass
+                    AND d.objid = c.oid AND d.deptype = 'e'
+              )
+          )
+        LIMIT 1
+        """
+    )
+    if cursor.fetchone() is not None:
+        raise ValueError(
+            "The PostgreSQL database already contains tables, views or sequences. "
+            "Use --postgres-uri with a fresh, disposable local database."
+        )
+    cursor.execute("SELECT 1 FROM pg_catalog.pg_available_extensions WHERE name = 'vector'")
+    if cursor.fetchone() is None:
+        raise ValueError("The PostgreSQL server needs pgvector for this example. See examples/README.md.")
+
+
 def _audit_postgres_store(
     postgres_uri: str,
     del_scenarios: List[Any],
     upd_scenarios: List[Any],
 ) -> Dict[str, Any]:
-    import psycopg
     from langgraph.store.postgres import PostgresStore
+    from psycopg.rows import tuple_row
 
     out: Dict[str, Any] = {}
     with PostgresStore.from_conn_string(
         postgres_uri,
         index={"embed": _embed_minilm, "dims": 384, "fields": ["sections[*]"]},
     ) as pg_store:
-        pg_store.setup()
-        with psycopg.connect(postgres_uri, autocommit=True) as pconn:
+        # Check the same connection LangGraph will use, before its first migration.
+        with pg_store.conn.cursor(row_factory=tuple_row) as pconn:
+            _check_postgres_database(pconn)
+            pg_store.setup()
             pg_ver = pconn.execute("SHOW server_version").fetchone()[0]
             pgvec_ver = pconn.execute(
                 "SELECT extversion FROM pg_extension WHERE extname = 'vector'"
@@ -811,6 +778,8 @@ def _audit_postgres_store(
 
 
 def _audit_sqlite_saver(del_scenarios: List[Any]) -> Dict[str, Any]:
+    from langgraph.checkpoint.sqlite import SqliteSaver
+
     out: Dict[str, Any] = {}
     for label, secure, do_truncate in [
         ("before_default", False, False),
@@ -870,17 +839,107 @@ def _audit_sqlite_saver(del_scenarios: List[Any]) -> Dict[str, Any]:
     return out
 
 
-def _fmt_score_range(scores: List[Optional[float]]) -> str:
-    vals = [v for v in scores if v is not None]
-    if not vals:
-        return "None"
-    return f"`{min(vals):.4f}`–`{max(vals):.4f}`"
+def _store_row(name: str, result: Dict[str, Any]) -> str:
+    return (
+        f"| {name} | {result['delete_orphan_vectors']} "
+        f"| {result.get('delete_key_reuse_top1_matches', 'Not tested')} "
+        f"| {result['update_shrink_orphan_vectors']} | {result['update_noindex_stale_vectors']} |"
+    )
+
+
+def _render_report(payload: Dict[str, Any], digest: str, deletions: int, edits: int) -> str:
+    sqlite = payload["sqlite_store"]
+    lines = [
+        "# LangGraph search indexes and SQLite files after deletion",
+        "",
+        f"- **Suite** `{payload['suite_id']}` with {deletions} deletions and {edits} edits of synthetic records",
+        f"- **Embedding model** `{payload['embedder']}`",
+        "- **Packages** " + ", ".join(f"`{k}=={v}`" for k, v in payload["versions"].items()),
+        f"- **SHA-256 of the canonical JSON** `{digest}`",
+    ]
+    if "postgres_store" in payload:
+        pg = payload["postgres_store"]
+        lines.append(f"- **PostgreSQL** {pg['postgres_server_version']} with pgvector {pg['pgvector_version']}")
+    else:
+        lines.append("- PostgreSQL was skipped. Use `--postgres-uri` to include it.")
+    lines.extend([
+        "",
+        "## Search indexes",
+        "",
+        "Each count shows how many cases had the named result out of all cases tested. "
+        "A zero means the check found no instances. A leftover vector can affect search "
+        "without exposing the original text. The ID reuse check asks whether an unrelated, "
+        "unindexed replacement ranked first when searching for the deleted record.",
+        "",
+        "| Store and settings | Vectors left after deletion | Reused ID ranked first "
+        "| Vectors left after shortening a list | Vectors left after setting `index=False` |",
+        "| --- | ---: | ---: | ---: | ---: |",
+    ])
+    for key, mode in [("before_default", "default"), ("after_pragma_fk_on", "foreign keys requested")]:
+        result = sqlite[key]
+        name = f"`SqliteStore` {mode} (`foreign_keys={result['pragma_foreign_keys']}`)"
+        lines.append(_store_row(name, result))
+    for key, name in [("postgres_store", "PostgresStore"), ("in_memory_store", "InMemoryStore")]:
+        if key in payload:
+            lines.append(_store_row(f"`{name}` default", payload[key]["before_default"]))
+            lines.append(_store_row(f"`{name}` delete before put", payload[key]["after_delete_before_put"]))
+    lines.extend([
+        "",
+        "For comparison, the SQLite search scores when only the revised documents were added "
+        f"were `{sqlite['clean_never_exposed_v2_scores']}`. See the JSON below for each run's scores. "
+        "A null score means no score was found for the record in the first three results.",
+        "",
+        "Related LangGraph issues include [#8757](https://github.com/langchain-ai/langgraph/issues/8757), "
+        "[#9801](https://github.com/langchain-ai/langgraph/issues/9801) and "
+        "[#8214](https://github.com/langchain-ai/langgraph/issues/8214).",
+        "",
+        "## SQLite chat files after `SqliteSaver.delete_thread()`",
+        "",
+        "The first count checks for any rows left in `checkpoints` or `writes`. "
+        "The file checks search for the first exact test marker from each deleted record. "
+        "SQLite settings can differ between installations. "
+        "See [LangGraph #9362](https://github.com/langchain-ai/langgraph/issues/9362).",
+        "",
+        "| Settings | Cases with live rows | Marker in open write-ahead log "
+        "| Marker in open database | Marker after closing the database |",
+        "| --- | ---: | ---: | ---: | ---: |",
+    ])
+    for key, mode in [
+        ("before_default", "Default"),
+        ("after_truncate_without_secure_delete", "Truncate log with default secure deletion setting"),
+        ("after_secure_delete_and_truncate", "Enable secure deletion and truncate log"),
+    ]:
+        result = payload["sqlite_saver"][key]
+        lines.append(
+            f"| {mode} | {result['live_sql_rows']} | {result['wal_verbatim_canary_bytes_open']} "
+            f"| {result['sqlite_file_verbatim_canary_bytes_open']} "
+            f"| {result['sqlite_file_verbatim_canary_bytes_after_close']} |"
+        )
+    lines.extend([
+        "", "## Results as JSON", "", "```json",
+        json.dumps(payload, indent=2, sort_keys=True),
+        "```", "",
+    ])
+    return "\n".join(lines)
 
 
 def run_upstream_vectors_audit(
     postgres_uri: Optional[str] = None,
     out_md: Optional[str] = None,
 ) -> Dict[str, Any]:
+    output = Path(out_md).expanduser().resolve() if out_md is not None else None
+    if output is not None:
+        published = (Path(__file__).resolve().parents[1] / "runs").resolve()
+        linked_to_archive = (
+            output.is_file() and output.stat().st_nlink > 1
+            and any(output.samefile(path) for path in published.glob("*") if path.is_file())
+        )
+        if output == published or published in output.parents or linked_to_archive:
+            raise ValueError("Choose a different --out path to preserve the published results in runs/.")
+        if output.is_dir():
+            raise ValueError("--out requires a file name, not a directory.")
+        output.parent.mkdir(parents=True, exist_ok=True)
+
     suite_id, suite_sha256, scenarios = load_scenarios()
     del_scenarios = [s for s in scenarios if s.mutation == "delete"]
     upd_scenarios = [s for s in scenarios if s.mutation == "update"]
@@ -911,97 +970,39 @@ def run_upstream_vectors_audit(
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
     digest = hashlib.sha256(canonical).hexdigest()
 
-    sq_b = payload["sqlite_store"]["before_default"]
-    sq_a = payload["sqlite_store"]["after_pragma_fk_on"]
-    ctrl = payload["sqlite_store"]["clean_never_exposed_v2_scores"]
-    mem_b = payload["in_memory_store"]["before_default"]
-    mem_a = payload["in_memory_store"]["after_delete_before_put"]
-    sv_b = payload["sqlite_saver"]["before_default"]
-    sv_t = payload["sqlite_saver"]["after_truncate_without_secure_delete"]
-    sv_a = payload["sqlite_saver"]["after_secure_delete_and_truncate"]
-
-    lines = [
-        "# LangGraph Upstream Store Vector & Checkpointer Deletion Audit",
-        "",
-        f"- **Suite:** `{suite_id}` (`7` DELETE + `3` UPDATE, 0-PII synthetic fixtures)",
-        f"- **Embedder:** `{payload['embedder']}` (zero cloud API calls)",
-        "- **Pinned Packages:** "
-        + ", ".join(f"`{k}=={v}`" for k, v in versions.items()),
-        f"- **Canonical Payload SHA-256:** `{digest}`",
-        "",
-        "> **Scope & Attribution Notice:** `SqliteStore`, `PostgresStore`, and `InMemoryStore` store float embeddings in `store_vectors` / `_vectors` rather than plaintext JSON. The upstream failures below measure **orphaned embeddings and inflated black-box `store.search()` similarity scores** against the clean `never_exposed` v2 baseline (`"
-        + str(ctrl)
-        + "`), not plaintext canary strings in `item.value`. For `SqliteSaver.delete_thread()`, live SQL rows are `0/7`, while verbatim canary bytes persist on disk in `-wal` until `PRAGMA secure_delete = ON` and `wal_checkpoint(TRUNCATE)`.",
-        "",
-        "## Cross-Store Upstream Summary (Before vs. After Remediation)",
-        "",
-        "| Official LangGraph Backend | `DELETE` Vector Orphans (`D01`-`D07`) | `DELETE` + Key Reuse Top-1 Match | `UPDATE` `sections[*]` Shrink Orphans (`U01`-`U03`) | `UPDATE` `index=False` Stale Vectors (`U01`-`U03`) | Upstream Tracking |",
-        "| :--- | :---: | :---: | :---: | :---: | :--- |",
-        f"| **`SqliteStore` (`{versions['langgraph-checkpoint-sqlite']}`)** — Default (`PRAGMA foreign_keys={sq_b['pragma_foreign_keys']}`) | **{sq_b['delete_orphan_vectors']} FAIL** | **{sq_b['delete_key_reuse_top1_matches']} FAIL** ({_fmt_score_range(sq_b['delete_key_reuse_scores'])}) | **{sq_b['update_shrink_orphan_vectors']} FAIL** (`{sq_b['update_shrink_scores']}`) | **{sq_b['update_noindex_stale_vectors']} FAIL** (`{sq_b['update_noindex_scores']}`) | [#8757](https://github.com/langchain-ai/langgraph/issues/8757) · [#9801](https://github.com/langchain-ai/langgraph/issues/9801) |",
-        f"| **`SqliteStore` (`{versions['langgraph-checkpoint-sqlite']}`)** — Workaround (`PRAGMA foreign_keys={sq_a['pragma_foreign_keys']}` per conn) | **{sq_a['delete_orphan_vectors']} PASS** | **{sq_a['delete_key_reuse_top1_matches']} PASS** | **{sq_a['update_shrink_orphan_vectors']} PASS** (`{sq_a['update_shrink_scores']}`) | **{sq_a['update_noindex_stale_vectors']} PASS** | Cascades `DELETE` + `INSERT OR REPLACE` (resets `created_at`; existing DBs still need orphan sweep) |",
-    ]
-
-    if "postgres_store" in payload:
-        pg = payload["postgres_store"]
-        pg_b = pg["before_default"]
-        pg_a = pg["after_delete_before_put"]
-        lines.extend(
-            [
-                f"| **`PostgresStore` (`{versions['langgraph-checkpoint-postgres']}`, PG {pg['postgres_server_version']} + pgvector {pg['pgvector_version']})** — Default (`ON CONFLICT DO UPDATE`) | **{pg_b['delete_orphan_vectors']} PASS** | N/A (`0/7` orphans) | **{pg_b['update_shrink_orphan_vectors']} FAIL** (`{pg_b['update_shrink_scores']}`) | **{pg_b['update_noindex_stale_vectors']} FAIL** (`{pg_b['update_noindex_scores']}`) | [#9801](https://github.com/langchain-ai/langgraph/issues/9801) |",
-                f"| **`PostgresStore` (`{versions['langgraph-checkpoint-postgres']}`)** — Workaround (`delete()` before `put()`) | **{pg_a['delete_orphan_vectors']} PASS** | N/A | **{pg_a['update_shrink_orphan_vectors']} PASS** (`{pg_a['update_shrink_scores']}`) | **{pg_a['update_noindex_stale_vectors']} PASS** | Non-atomic workaround (resets `created_at`; cannot share one `batch()` call) |",
-            ]
-        )
-
-    lines.extend(
-        [
-            f"| **`InMemoryStore` (`{versions['langgraph-checkpoint']}`)** — Default (`put()`) | **{mem_b['delete_orphan_vectors']} PASS** | N/A (`0/7` orphans) | **{mem_b['update_shrink_orphan_vectors']} FAIL** (`{mem_b['update_shrink_scores']}`) | **{mem_b['update_noindex_stale_vectors']} FAIL** (`{mem_b['update_noindex_scores']}`) | [#8214](https://github.com/langchain-ai/langgraph/issues/8214) *(shrink extends beyond `index=False`)* |",
-            f"| **`InMemoryStore` (`{versions['langgraph-checkpoint']}`)** — Workaround (`delete()` before `put()`) | **{mem_a['delete_orphan_vectors']} PASS** | N/A | **{mem_a['update_shrink_orphan_vectors']} PASS** (`{mem_a['update_shrink_scores']}`) | **{mem_a['update_noindex_stale_vectors']} PASS** | Non-atomic workaround (resets `created_at`; clears `_vectors[ns][key]`) |",
-            "",
-            "## Checkpointer On-Disk WAL & File Residue (`SqliteSaver.delete_thread()`, [#9362](https://github.com/langchain-ai/langgraph/issues/9362))",
-            "",
-            "| Mode | Live SQL Rows (`checkpoints`+`writes`) | Verbatim Canary Bytes in `-wal` (open) | Verbatim Canary Bytes in `.sqlite` (open) | Verbatim Canary Bytes in `.sqlite` (after `close()`) |",
-            "| :--- | :---: | :---: | :---: | :---: |",
-            f"| **Default `SqliteSaver.delete_thread()`** | `{sv_b['live_sql_rows']}` | **{sv_b['wal_verbatim_canary_bytes_open']} PRESENT** | `{sv_b['sqlite_file_verbatim_canary_bytes_open']}` | **{sv_b['sqlite_file_verbatim_canary_bytes_after_close']} PRESENT** |",
-            f"| **`wal_checkpoint(TRUNCATE)` only (no `secure_delete`)** | `{sv_t['live_sql_rows']}` | `{sv_t['wal_verbatim_canary_bytes_open']}` | **{sv_t['sqlite_file_verbatim_canary_bytes_open']} PRESENT** | **{sv_t['sqlite_file_verbatim_canary_bytes_after_close']} PRESENT** |",
-            f"| **Remediated (`PRAGMA secure_delete=ON` + `wal_checkpoint(TRUNCATE)`)** | `{sv_a['live_sql_rows']}` | **{sv_a['wal_verbatim_canary_bytes_open']} CLEAR** | **{sv_a['sqlite_file_verbatim_canary_bytes_open']} CLEAR** | **{sv_a['sqlite_file_verbatim_canary_bytes_after_close']} CLEAR** |",
-            "",
-            "## Machine-Readable Canonical JSON",
-            "",
-            "```json",
-            json.dumps(payload, indent=2, sort_keys=True),
-            "```",
-            "",
-        ]
-    )
-
-    md = "\n".join(lines)
-    if out_md:
-        Path(out_md).write_text(md, encoding="utf-8")
+    md = _render_report(payload, digest, len(del_scenarios), len(upd_scenarios))
+    if output is not None:
+        output.write_text(md, encoding="utf-8")
     return {"sha256": digest, "payload": payload, "markdown": md}
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Run LangGraph upstream store vector & WAL deletion audit."
+        description="Inspect LangGraph search indexes and SQLite files after deletions and edits."
     )
     parser.add_argument(
         "--upstream-vectors",
         action="store_true",
         required=True,
-        help="Run the cross-store upstream vector-orphan and WAL audit.",
+        help="Run the local checks and generate the report.",
     )
     parser.add_argument(
         "--postgres-uri",
         default=None,
-        help="Optional local PostgreSQL+pgvector connection URI to include PostgresStore.",
+        help="Include PostgreSQL with pgvector. Creates tables and writes test data in a fresh disposable database.",
     )
     parser.add_argument(
         "--out",
-        default="runs/langgraph_upstream_vectors.md",
-        help="Output Markdown path for the upstream vector audit report.",
+        default="audit-output/langgraph_upstream_vectors.md",
+        help="Write or replace the Markdown report (default: %(default)s).",
     )
     args = parser.parse_args()
-    res = run_upstream_vectors_audit(postgres_uri=args.postgres_uri, out_md=args.out)
+    try:
+        res = run_upstream_vectors_audit(postgres_uri=args.postgres_uri, out_md=args.out)
+    except ImportError as exc:
+        parser.error(f"{exc}. See examples/README.md for the optional dependencies.")
+    except (ValueError, OSError) as exc:
+        parser.error(str(exc))
     print(f"Wrote {args.out} (payload_sha256={res['sha256']})")
 
 

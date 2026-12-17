@@ -9,15 +9,7 @@ embeddings:
   shrinks from 5 chunks to 1, leaving tail chunks `#1..#4` orphaned (`3/3` leaks).
 - Deleting prior points by `doc_id` filter before `upsert()` drops UPDATE leaks to `0/3`.
 
-Usage:
-    erasure-audit run \
-      --target python:./examples/qdrant_upsert_audit.py:QdrantNaiveUpsertTarget \
-      --json runs/qdrant_before.json --fail-on-leak
-    erasure-audit run \
-      --target python:./examples/qdrant_upsert_audit.py:QdrantDeleteBeforeUpsertTarget \
-      --json runs/qdrant_after.json --fail-on-leak
-    erasure-audit diff runs/qdrant_before.json runs/qdrant_after.json \
-      --out runs/qdrant_diff.md --fail-on-regression
+See examples/README.md for setup, commands and expected results.
 """
 
 from __future__ import annotations

@@ -4,13 +4,17 @@
 from __future__ import annotations
 
 import argparse
+import json
+import os
 import shlex
 import sys
-from typing import List, Optional
+import tempfile
+import unicodedata
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from erasure_audit.diff import diff_receipts, render_diff_markdown, write_diff_markdown
-from erasure_audit.http_target import HttpGenericTarget, HttpTargetError
-from erasure_audit.network import NetworkPolicyError
+from erasure_audit.http_target import HttpGenericTarget
 from erasure_audit.reporters import (
     append_github_summary,
     render_ascii_report,
@@ -20,14 +24,10 @@ from erasure_audit.reporters import (
     write_markdown_report,
     write_sarif_report,
 )
-from erasure_audit.runner import TOOL_VERSION, run_audit
-from erasure_audit.scenarios import ScenarioValidationError
+from erasure_audit.runner import TOOL_VERSION, _track_report_inputs, compute_run_sha256, run_audit
 from erasure_audit.selftest_sqlite import SqliteFts5SelfTestTarget
-from erasure_audit.target import (
-    NamespaceIsolationError,
-    TargetOrFactory,
-    load_python_target,
-)
+from erasure_audit.storage import normalize_storage_paths
+from erasure_audit.target import TargetOrFactory, load_python_target
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -146,7 +146,7 @@ def _build_parser() -> argparse.ArgumentParser:
     run_p.add_argument("--verbose", action="store_true", help="Print truncated context snippets around leaked synthetic markers.")
 
     # `diff`
-    diff_p = sub.add_parser("diff", help="Compare Before vs. After JSON run artifacts.")
+    diff_p = sub.add_parser("diff", help="Verify run_sha256 and compare Before vs. After JSON run artifacts.")
     diff_p.add_argument("before", help="Path to Before JSON run file.")
     diff_p.add_argument("after", help="Path to After JSON run file.")
     diff_p.add_argument("--out", default=None, help="Write Before/After Markdown diff to this path.")
@@ -190,9 +190,93 @@ def _resolve_target(args: argparse.Namespace) -> TargetOrFactory:
     )
 
 
+def _same_location(left: Path, right: Path) -> bool:
+    """Compare resolved paths, including two names that don't exist yet."""
+    if left == right:
+        return True
+    if left.exists() or right.exists():
+        return left.exists() and right.exists() and left.samefile(right)
+
+    # Only probe plausible aliases. Filesystems differ even on the same Mac.
+    if unicodedata.normalize("NFD", left.name).casefold() != unicodedata.normalize("NFD", right.name).casefold():
+        return False
+    if not _same_location(left.parent, right.parent):
+        return False
+    if left.name == right.name:
+        return True
+    # Use private scratch space on the destination volume. Never create either
+    # requested report (or a SQLite companion file) to check for aliases.
+    parent = next(p for p in left.parents if p.is_dir())
+    with tempfile.TemporaryDirectory(dir=parent) as scratch:
+        (Path(scratch) / left.name).touch(exist_ok=False)
+        return (Path(scratch) / right.name).exists()
+
+
+def _check_report_paths(inputs: List[Tuple[str, Path]], outputs: Dict[str, Optional[str]]) -> None:
+    """Catch aliases, including hard links, before writing any of the reports."""
+    protected = [(label, path.expanduser().resolve()) for label, path in inputs]
+    for flag, raw in outputs.items():
+        if not raw:
+            continue
+        dest = Path(raw).expanduser().resolve()
+        if any(p.exists() and not p.is_dir() for p in dest.parents):
+            raise ValueError(f"{flag} needs a directory for its parent. Check {raw!r}.")
+        for label, path in protected:
+            if _same_location(dest, path):
+                raise ValueError(f"{flag} would overwrite {label}. Choose a different output file.")
+            if any(_same_location(path, parent) for parent in dest.parents):
+                raise ValueError(f"{flag} cannot write inside {label}. Choose a different output file.")
+            if label in outputs and any(_same_location(dest, parent) for parent in path.parents):
+                raise ValueError(f"{flag} would block the directory needed for {label}.")
+        if dest.exists() and not dest.is_file():
+            raise ValueError(f"{flag} needs a regular file path. Check {raw!r}.")
+        if dest.exists() and dest.stat().st_nlink > 1:
+            # A link outside a storage directory could still change a file inside it.
+            raise ValueError(f"{flag} would overwrite a file with multiple hard links. Choose a new file.")
+        protected.append((flag, dest))
+
+
+def _check_run_paths(args: argparse.Namespace, target_paths: Iterable[Path] = ()) -> bool:
+    outputs = {"--out": args.out, "--json": args.json_out, "--junit": args.junit, "--sarif": args.sarif}
+    if args.github_summary:
+        outputs["--github-summary"] = os.environ.get("GITHUB_STEP_SUMMARY", "").strip()
+    if not any(outputs.values()):
+        return False
+    default_suite = Path(__file__).with_name("data") / "core_10_synthetic.json"
+    inputs = [("--scenarios", Path(args.scenarios) if args.scenarios else default_suite)]
+    if args.target != "http-generic":
+        source = args.target.removeprefix("python:").rsplit(":", 1)[0].strip()
+        path = Path(source).expanduser()
+        if path.is_file():
+            inputs.append(("--target", path))
+        elif module_file := getattr(sys.modules.get(source), "__file__", None):
+            inputs.append(("--target", Path(module_file)))
+    for label, paths in (
+        ("--storage-path", normalize_storage_paths(args.storage_path)),
+        ("Target.storage_paths()", target_paths),
+    ):
+        for path in paths:
+            inputs.append((label, path))
+            if not path.is_dir():
+                base = str(path.resolve())
+                inputs.extend((label, Path(base + suffix)) for suffix in ("-wal", "-shm", "-journal"))
+    _check_report_paths(inputs, outputs)
+    return True
+
+
 def _cmd_run(args: argparse.Namespace, raw_argv: Optional[List[str]]) -> int:
-    try:
-        target = _resolve_target(args)
+    target = _resolve_target(args)
+    target_paths: Set[Path] = set()
+
+    def protect_storage(paths: List[Path]) -> None:
+        # A target can remove a temporary link in close(). Check it while
+        # both names still exist, then keep the resolved names for later.
+        current = {path.resolve() for path in paths}
+        _check_run_paths(args, current)
+        target_paths.update(current)
+
+    writing_reports = _check_run_paths(args)
+    with _track_report_inputs(protect_storage if writing_reports else None):
         report = run_audit(
             target,
             scenarios_path=args.scenarios,
@@ -205,21 +289,9 @@ def _cmd_run(args: argparse.Namespace, raw_argv: Optional[List[str]]) -> int:
             storage_paths=args.storage_path,
             check_storage=args.check_storage,
         )
-    except (
-        ValueError,
-        FileNotFoundError,
-        PermissionError,
-        OSError,
-        ImportError,
-        AttributeError,
-        TypeError,
-        NetworkPolicyError,
-        HttpTargetError,
-        NamespaceIsolationError,
-        ScenarioValidationError,
-    ) as exc:
-        print(f"ERROR: {exc}", file=sys.stderr)
-        return 2
+    # Recheck the entire set before writing any report. The audit may have
+    # created new files, changed links, or supplied additional storage paths.
+    _check_run_paths(args, target_paths)
 
     print(render_ascii_report(report, verbose=args.verbose))
 
@@ -264,12 +336,22 @@ def _cmd_run(args: argparse.Namespace, raw_argv: Optional[List[str]]) -> int:
     return report.exit_code if args.fail_on_leak else 0
 
 
-def _cmd_diff(args: argparse.Namespace) -> int:
+def _verified_receipt(path: str) -> Dict[str, Any]:
+    """Verify the same data that diff_receipts will compare."""
     try:
-        summary = diff_receipts(args.before, args.after)
-    except Exception as exc:
-        print(f"ERROR diffing runs: {exc}", file=sys.stderr)
-        return 2
+        data = json.loads(Path(path).expanduser().read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise ValueError(f"Invalid JSON in {path!r}: {exc}") from exc
+    if not isinstance(data, dict) or data.get("run_sha256") != compute_run_sha256(data):
+        raise ValueError(f"{path!r} has a missing or mismatched run_sha256. Check it with verify-run.")
+    if not data.get("verdict") or not isinstance(data.get("scenarios"), list) or not data["scenarios"]:
+        raise ValueError(f"{path!r} is missing a verdict or scenario results.")
+    return data
+
+
+def _cmd_diff(args: argparse.Namespace) -> int:
+    _check_report_paths([("before", Path(args.before)), ("after", Path(args.after))], {"--out": args.out})
+    summary = diff_receipts(_verified_receipt(args.before), _verified_receipt(args.after))
 
     md = render_diff_markdown(summary)
     print(md)
@@ -327,14 +409,19 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser = _build_parser()
     args = parser.parse_args(raw_argv)
 
-    if args.command == "run":
-        return _cmd_run(args, raw_argv)
-    if args.command == "diff":
-        return _cmd_diff(args)
-    if args.command == "self-test":
-        return _cmd_self_test(args)
-    if args.command == "verify-run":
-        return _cmd_verify_run(args.run_path)
+    try:
+        if args.command == "run":
+            return _cmd_run(args, raw_argv)
+        if args.command == "diff":
+            return _cmd_diff(args)
+        if args.command == "self-test":
+            return _cmd_self_test(args)
+        if args.command == "verify-run":
+            return _cmd_verify_run(args.run_path)
+    except Exception as exc:
+        # User-supplied Python targets can raise their own exception types.
+        print(f"ERROR ({args.command}): {str(exc) or type(exc).__name__}", file=sys.stderr)
+        return 2
 
     parser.print_help()
     return 0

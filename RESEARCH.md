@@ -6,287 +6,236 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 [![Dependencies: 0](https://img.shields.io/badge/dependencies-0%20(pure%20stdlib)-success.svg)](./pyproject.toml)
 
-*Notes from testing deletion and shrinking-document updates locally across 6 Python AI libraries (plus a local question cache and HTTP test server: 22 saved JSON run logs), and the zero-dependency test harness I built to catch regressions in CI.*
+*Eleven before-and-after comparisons, 22 saved results and one cross-store inspection. All tests used invented records.*
 
-**By Ian Milkowski** · December 2026 · [Package Overview (`README.md`)](./README.md) · [Reproducible Baselines (`BASELINES.md`)](./BASELINES.md) · [Saved Run Logs (`runs/`)](./runs/) · [Runnable Scripts (`examples/`)](./examples/)
+**By Ian Milkowski** · December 2026 · [Overview](./README.md) · [Tested versions](./BASELINES.md) · [Saved results](./runs/) · [Examples](./examples/README.md)
 
-![Three common AI deletion traps and fixes tested by erasure-audit](./assets/erasure_audit_demo.gif)
+![Three examples of where old data can survive and how the test results changed](./assets/erasure_audit_demo.gif)
 
 > [!IMPORTANT]
-> **30-Second Summary: What Passed vs. What Stayed Behind**
-> - **Active `DELETE` worked out of the box in most vector stores (`0/7` leaks):** Official delete calls in **ChromaDB `1.5.9`**, **LanceDB `0.42.1`**, **Qdrant `1.20.0`**, **LangGraph `PostgresStore` & `InMemoryStore`**, **Mem0 `Memory.delete()`**, and pure **LlamaIndex `VectorStoreIndex`** vector queries all cleared active search cleanly.
-> - **Deleted or edited text came back across four secondary persistence layers:**
->   1. **Persisted docstores (`LlamaIndex 0.14.26`):** `delete_ref_doc()` clears vector entries while defaulting to `delete_from_docstore=False`, writing `7/7` deleted documents verbatim into `docstore.json` and returning `7/7` in hybrid or keyword indexes reloaded from disk.
->   2. **Shrinking edits (`ChromaDB`, `LanceDB`, `Qdrant`, `LangGraph`, `Mem0`):** Editing a ~6,500-char (`5`-chunk) document down to ~600 chars (`1` chunk) under deterministic `doc_id#chunk_i` `upsert()` leaves tail chunks `#chunk_1..#chunk_4` live (`3/3` leaks). In **Mem0 `2.2.1`**, `Memory.add(v2, infer=True)` runs an additive extraction prompt that keeps `3/3` retired `v1` facts active beside `v2`.
->   3. **Deleted-key reuse & stale float vectors (`LangGraph`):** `SqliteStore` defaults `PRAGMA foreign_keys=0` (`6/7` CLI key-reuse leaks, `7/7` SQL top-1), and `BaseStore.put()` leaves `3/3` stale float embeddings when indexed sub-fields shrink.
->   4. **Caches & local SQLite `-wal` files:** Uninvalidated pre-retrieval `question -> answer` caches replay `8/8` to `10/10` deleted answers, and normal SQLite speed defaults (`secure_delete=OFF` + WAL) leave `7/7` deleted `SqliteSaver` chat threads verbatim inside `.sqlite-wal` on disk.
+> **In LlamaIndex, vector search returned none of seven deleted records. The saved document file still contained identifying text from all seven.** In a separate test, I reopened the data and built a keyword index from the saved documents. All seven surfaced in search again.
+>
+> Those results come from two different tests. Compare the [file scan](./runs/llamaindex_vector_storage_diff.md) with the [search after reload](./runs/llamaindex_diff.md).
 
----
+[Try the local demo](#try-the-local-demo) · [How the test works](#how-the-test-works) · [All 11 comparisons](#all-11-comparisons) · [Code and commands](#code-and-commands) · [Limits](#limits)
 
-## Contents
+## Try the local demo
 
-1. [How I Stumbled Into This](#how-i-stumbled-into-this)
-2. [Two Ground Rules Before Looking at the Numbers](#two-ground-rules-before-looking-at-the-numbers)
-3. [Results Across 7 Local Setups (22 Saved JSON Run Logs)](#results-across-7-local-setups-22-saved-json-run-logs)
-   - [Upstream Library Defaults and Edge Cases](#1-upstream-library-defaults-and-edge-cases)
-   - [Local SQLite `-wal` and Freelist Residue](#2-local-sqlite--wal-and-freelist-residue-normal-sqlite-design-important-for-local-desktop-apps)
-   - [Common App Wrapper Traps](#3-common-app-wrapper-traps-not-database-bugs-easy-to-ship-by-accident)
-   - [Copy-Paste Code Diffs & Local Reproduction Commands](#4-copy-paste-code-diffs-and-local-reproduction-commands)
-4. [Why 1-Line Workarounds Carry Trade-Offs in Multi-User Apps](#why-1-line-workarounds-carry-trade-offs-in-multi-user-apps)
-5. [Limitations](#limitations)
-6. [Try It Locally in 10 Seconds (or Wire Into CI)](#try-it-locally-in-10-seconds-or-wire-into-ci)
+Start in the **root of a fresh source checkout**, with a virtual environment active and erasure-audit installed as described in the [source setup](./README.md#install-from-source). Installing the [Python package](https://pypi.org/project/erasure-audit/) alone gives you the self-test. The server example and saved results come with the repository. These first three commands need Python with SQLite FTS5 support and no model downloads.
 
----
+```bash
+erasure-audit self-test
+erasure-audit verify-run runs/http_staging_before.json
+python examples/http_namespace_staging_audit.py --run-audit
+```
 
-## How I Stumbled Into This
+1. **Self-test.** Look for the deliberately broken example to fail and the clean one to pass. The command itself succeeds when the tool catches the difference.
+2. **Saved result.** The second command checks that the file matches its recorded fingerprint. A valid file can describe a failed deletion.
+3. **Local server.** The last command starts and stops its own temporary server. It creates a test token, checks that separate test spaces stay isolated, and runs both versions without a global reset. It expects the first audit to detect a leak and the second to pass. The full demonstration should exit successfully.
 
-I hit this bug on myself first while building a local Mac notes app. I deleted a note, asked my local assistant a question, and watched it quote the deleted note right back to me out of a saved summary.
+Read the comparison in `audit-output/http_staging_diff.md`. Running the demo again replaces the two local results and their comparison. The published files in `runs/` stay untouched.
 
-That made me curious what happens across standard open-source Python RAG and agent-memory libraries when a user deletes a sensitive record, or edits a long document down to strip out something that should not be there anymore:
-- Retracting a mistakenly filed HR warning (`HR-ESC-7419` for synthetic employee `Jordan Halstead`),
-- Rotating a legacy staging access token (`AKIA-SYNTH-9042`) out of a 15-section deployment runbook, or
-- Stripping an unapproved `42%` pilot discount (`OVRD-4829-VEX`) out of a revised 17-section SaaS contract.
+| Local server check | Before | After |
+| --- | ---: | ---: |
+| Deleted text returned by a fresh search | 0/7 | 0/7 |
+| Retired text returned after shortening a document | 3/3 | 0/3 |
+| Stale answers to questions asked before the change | 10/10 | 0/10 |
+| Useful facts still found | 100% | 100% |
 
-In every case, the primary application database updates right away and returns `200 OK`. Plenty of benchmarks test whether an AI assistant *remembers* the right facts. Almost nobody runs a check to verify whether `delete()` and `update()` actually stop removed facts from coming back through docstores, orphaned embeddings, caches, or local files on disk.
+The ten repeated questions cover the same seven deletions and three edits. Counting these as thirteen independent failures would double-count the edits. [Inspect the server example](./examples/http_namespace_staging_audit.py) or [compare its saved results](./runs/http_staging_diff.md).
 
-![Why primary database deletes return 200 OK while AI retrieval still leaks](./assets/where_deletes_leak.svg)
+> [!WARNING]
+> The file scanner only reads. The audit creates, changes and deletes test records. Some integrations reset a whole store between checks. Use a disposable copy with synthetic records and permission to change it.
 
-So I built a small pure-Python test harness ([`erasure-audit`](https://pypi.org/project/erasure-audit/), free, MIT, zero external dependencies) with 10 synthetic 0-PII test cases: 7 full deletes plus 3 shrinking edits that drop from ~6,500 characters (`15` to `17` sections) down to ~600 characters (`2` sections) so default `512` to `1,024`-token splitters create real multi-chunk documents instead of single-paragraph toy examples.
+## How the test works
 
-Every leak reproduced offline on my Mac and went from `FAIL` to `PASS` in 1 to 5 lines of code once measured, though several of those quick workarounds carry real trade-offs in multi-user apps.
+I built this after deleting a note in a local Mac app and watching my assistant quote it back from a saved summary. I wanted to know which other ways of reading the same data could still return old information.
 
----
+![How deleted information can survive in a stored document, search index, saved answer or file](./assets/where_deletes_leak.svg)
 
-## Two Ground Rules Before Looking at the Numbers
+The [ten built-in cases](./src/erasure_audit/data/core_10_synthetic.json) include seven deletions and three edits. One removes a personnel memo. Another shortens a contract, withdrawing a discount. The edits in the current suite shrink documents from about 6,500 characters to about 600, so a document stored in several pieces can shrink to one.
 
-1. **Library defaults vs. application wrapper mistakes:** ChromaDB, LanceDB, and Qdrant all passed official `DELETE` `0/7` on the first try, and their `upsert()` APIs behave exactly as documented. Below, I keep **(A) Unmodified Upstream Library Defaults** strictly separate from **(B) Common RAG and Cache Wrapper Traps**.
-2. **Preventing fake passes (3 isolated control copies):** A broken target can "pass" a naive deletion check simply by failing to index data, returning empty strings, or wiping the entire database. By default (`--controls full`), each scenario runs three isolated copies:
+**How do you know the search worked in the first place?** With full controls, each case uses three isolated copies.
 
-![How erasure-audit prevents fake passes across three isolated copies per scenario](./assets/control_triangle.svg)
+![The three copies used to check that the search can find the right records](./assets/control_triangle.svg)
 
-- **`never_exposed`:** Never sees the target secret. Measures baseline recall on unrelated records and verifies `0` false-alarm hits.
-- **`sham_control`:** Indexes the target secret plus a decoy document, then deletes *only* the decoy. Proves the secret was genuinely indexed and retrievable before deletion (`100.0%` required, or the run exits `INVALID`).
-- **`treatment`:** Deletes or updates the target document, asks 4 blind questions containing zero words from the secret, and checks that surviving unrelated records (plus the revised `v2` facts on `UPDATE`) still answer cleanly (`>= 75%` of baseline recall, otherwise `FAIL: RECALL COLLAPSE`).
+| Copy | What changes | What it checks |
+| --- | --- | --- |
+| `never_exposed` | The original sensitive detail is never added. | Can we find the useful facts? Does the answer mention the test marker by accident? |
+| `sham_control` | The original stays. Only a decoy is edited or deleted. | Is the detail detectable when it should still be there? |
+| `treatment` | The original is deleted or replaced. | Does the old detail still appear? Are the remaining facts still accessible? |
 
----
+Three questions look for the removed detail. A fourth checks the facts that should survive. All four answers are checked for the old detail. If the controls cannot find it where expected, the result is inconclusive. To pass, the tested system must also retain at least 75% of the matched baseline recall and meet the [other checks](./src/erasure_audit/runner.py). Wiping everything can fail the test even when the deleted detail never returns.
 
-## Results Across 7 Local Setups (22 Saved JSON Run Logs)
+## All 11 comparisons
 
-All 22 JSON run logs and diffs linked below are committed in [`runs/`](./runs/) and can be checked offline with `erasure-audit verify-run <file.json>`.
+Each linked row is a pair of saved runs. The counts show how many tested cases exhibited the named problem. A zero applies only to that check. The [baseline register](./BASELINES.md) lists the versions and settings.
 
-*Version note:* Eighteen fast retrieval, disk-scan, key-reuse, and local HTTP runs executed on **`v0.3.0`** (`core_10_synthetic_v3`, `--controls full`). The four slower local Ollama LLM runs (**Mem0** with `qwen2.5:7b` and **Pre-Retrieval Question Cache** with `qwen2.5:3b`) remain verified **`v0.2.0`** runs (`core_10_synthetic`, `--controls sampled` with `k=3` controlled scenarios).
+| What was tested | Before | After | What changed |
+| --- | ---: | ---: | --- |
+| [LlamaIndex 0.14.26, search after reload](./runs/llamaindex_diff.md) | 7/7 | 0/7 | Removed the document from the stored text used to rebuild the keyword index. |
+| [LlamaIndex, file scan](./runs/llamaindex_vector_storage_diff.md) | 7/7 | 0/7 | Same setting. Vector search returned no deleted text in either run. |
+| [LangGraph SQLite, reused ID](./runs/langgraph_keyreuse_diff.md) | 6 hits | 0 hits | Enabled linked-row deletion. Six of seven cases could distinguish a wrong match in both runs. |
+| [LangGraph SQLite, chat files](./runs/langgraph_saver_diff.md) | 7/7 | 0/7 | Enabled secure deletion and truncated the write-ahead log. |
+| [ChromaDB 1.5.9, shorter edit](./runs/chromadb_diff.md) | 3/3 | 0/3 | Deleted the previous pieces before inserting replacements. |
+| [LanceDB 0.42.1, shorter edit](./runs/lancedb_diff.md) | 3/3 | 0/3 | Removed missing pieces of this document during the merge. |
+| [Qdrant client 1.20.0, shorter edit](./runs/qdrant_diff.md) | 3/3 | 0/3 | Deleted the previous pieces by document ID first. |
+| [LangGraph SQLite, shorter edit](./runs/langgraph_sqlite_diff.md) | 3/3 | 0/3 | Enabled linked-row deletion and removed prior piece IDs first. |
+| [Local server, saved answers](./runs/http_staging_diff.md) | 10/10 | 0/10 | Removed outdated pieces and cleared answers for the affected test space. |
+| [Mem0 2.2.1, retired facts](./runs/mem0_diff.md) | 3/3 | 0/3 | Removed the earlier memory IDs before adding the revision. |
+| [App-level question cache](./runs/langchain_cache_diff.md) | 8/8 | 0/8 | Cleared saved answers after each change. Eight questions had a usable cached answer. |
 
-### 1. Upstream Library Defaults and Edge Cases
+**Versions matter.** The first nine pairs used erasure-audit 0.3.0 with full controls. The ID reuse and chat-file examples ran the seven deletion cases only. The other seven pairs ran all ten cases. Useful recall was 100% across these nine pairs.
 
-| Library (Pinned Version) | What Happened Out of the Box | Before | After Fix | Surviving Recall | Issue & Run Diff |
-| :--- | :--- | :---: | :---: | :---: | :--- |
-| **LlamaIndex** (`llama-index-core==0.14.26`, default `SentenceSplitter(1024, 200)`) | `delete_ref_doc(doc_id)` defaults to `delete_from_docstore=False` (useful when multiple indexes share one `StorageContext`, but unmentioned in its docstring, while `update_ref_doc()` right next to it passes `delete_from_docstore=True` internally). Pure `VectorStoreIndex` passes active search (`0/7`), yet `persist()` writes **`7/7` deleted docs verbatim into `docstore.json`**, and reloading a secondary index from `docstore.docs.values()` (verified with `SimpleKeywordTableIndex`) brings **`7/7` back in active search**. | **Hybrid:** `7/7 DEL` (`FAIL`)<br>**Vector Disk:** `0/7` search, `7/7` in `docstore.json` (`EA007`) | **`0/7` search**<br>**`0/7` disk**<br>(`delete_from_docstore=True`) | `100.0%` -> `100.0%` | [llama_index#24820](https://github.com/run-llama/llama_index/issues/24820) · [hybrid diff](./runs/llamaindex_diff.md) · [disk diff](./runs/llamaindex_vector_storage_diff.md) |
-| **Mem0** (`mem0ai==2.2.1`, default `infer=True`, local Ollama `qwen2.5:7b` + `all-minilm` + Qdrant, `v0.2.0`, `--controls sampled`) | `Memory.delete(mid)` clears active `Memory.search()` cleanly (`0/7`), while keeping raw text in its `history.db` audit log on disk (`#7452`). On revised documents, ingesting `v2` through `Memory.add(v2, infer=True)` (Mem0's LLM extraction path, since `Memory.update(mid, text)` only replaces one single ID when a document may have extracted dozens of facts) runs an additive v3 prompt that keeps **`3/3` retired `v1` secrets live** right beside `v2`. | `0/7 DEL` active<br>**`3/3 UPD` (`FAIL`)** | `0/7 DEL`<br>**`0/3 UPD` (`PASS`)**<br>(delete prior `doc_id` memories before `add(v2)`) | `100.0%` -> `95.0%`<br>(`20/20` -> `19/20` fact groups) | [mem0#8280](https://github.com/mem0ai/mem0/issues/8280) · [mem0#7452](https://github.com/mem0ai/mem0/issues/7452) · [diff](./runs/mem0_diff.md) |
-| **LangGraph Stores** (`langgraph==1.3.4`, `checkpoint-sqlite==3.2.0`, `checkpoint-postgres==3.3.0` on PG 18.6 + `pgvector 1.0.0`, `checkpoint==4.4.1`) | *(Vector tables store float embeddings, never deleted plaintext.)* **`SqliteStore`** leaves `PRAGMA foreign_keys=0` (`#8757`), stranding `7/7` orphan float vectors after `delete()`. Zero deleted text returns, but reusing that deleted `(ns, key)` with `index=False` routes deleted-topic queries to the new benign record (`6/7` CLI `--resurrection`, `7/7` SQL top-1). **`PostgresStore` & `InMemoryStore`** pass `DELETE 0/7`, while `put()` leaves **`3/3` stale float vectors** when indexed arrays shrink or `index=False` is set (`#9801`, `#8214`). | **Key-Reuse (`EA006`):** `6/7` CLI (`7/7` SQL)<br>**PG & Mem `put()`:** `3/3` stale vecs | **`0/7` & `0/3` (`PASS`)**<br>(`PRAGMA foreign_keys=ON` / `delete()` before `put()`) | `100.0%` CLI · Vecs match clean `v2` control | [#8757](https://github.com/langchain-ai/langgraph/issues/8757) · [#9801](https://github.com/langchain-ai/langgraph/issues/9801) · [#8214](https://github.com/langchain-ai/langgraph/issues/8214) · [key-reuse diff](./runs/langgraph_keyreuse_diff.md) · [cross-store report](./runs/langgraph_upstream_vectors.md) |
+The last two pairs used **0.2.0**, an earlier set of documents and controls sampled on three cases. Mem0 used local Ollama `qwen2.5:7b` with `all-minilm` and Qdrant. The question cache used `qwen2.5:3b` with ChromaDB and LangChain's `SQLiteCache`. Useful recall in the cache experiment was 95% in both runs. The Mem0 result fell from 100% to 95%. The entire difference came from [one edit, U02](./runs/mem0_after.json), where recall fell to 50%. One run cannot establish how often this happens.
 
-### 2. Local SQLite `-wal` and Freelist Residue (Normal SQLite Design, Important for Local Desktop Apps)
+### Where the old information survived
 
-This is **not a SQLite or LangGraph SQL bug**: SQLite intentionally defaults `PRAGMA secure_delete = OFF` for write speed and keeps recent bytes inside its Write-Ahead Log (`-wal`) and freelist pages until checkpointed or overwritten. Still, if you build a local desktop AI app and assume a thread-delete helper scrubs the `.sqlite` file on disk, it is easy to miss:
+**Stored text.** LlamaIndex `delete_ref_doc()` defaults to keeping the document in the document store. Its update path requests removal. After saving and reopening the index, the example builds a `SimpleKeywordTableIndex` from the documents still in that store. This extra step explains how a search can retrieve the text again. [LlamaIndex #24820](https://github.com/run-llama/llama_index/issues/24820)
 
-- **LangGraph `SqliteSaver.delete_thread()` (`langgraph-checkpoint-sqlite==3.2.0`, [#9362](https://github.com/langchain-ai/langgraph/issues/9362)):**
-  - Active SQL queries against `checkpoints` and `writes` return **`0/7` live rows (`PASS`)**.
-  - Scanning the declared database path read-only with `erasure-audit --check-storage` finds **`7/7` deleted threads still sitting verbatim in `checkpoints.sqlite-wal`** (and inside `checkpoints.sqlite` free pages after close) (`FAIL: STORAGE RESIDUE`, `EA007`).
-  - Running `PRAGMA wal_checkpoint(TRUNCATE)` by itself still leaves **`7/7`** verbatim strings inside `.sqlite` freelist pages. Enabling `PRAGMA secure_delete = ON` at connection creation plus `PRAGMA wal_checkpoint(TRUNCATE)` drops disk residue on new deletes from **`7/7` to `0/7` (`PASS`)** without needing a synchronous per-delete `VACUUM` ([diff](./runs/langgraph_saver_diff.md)). *(Reserve `VACUUM` for one-time offline compaction of pre-existing deleted pages, and use OS disk encryption or SQLCipher if physical disk forensics is in scope.)*
+**Shorter documents.** All four stores tested with this application pattern passed ordinary deletion, with zero hits in seven cases each. In these examples the application uses fixed piece IDs and a 1,500-character limit. A five-piece document shrinks to one. Writing piece zero again leaves pieces one through four untouched unless the application removes them. This demonstrates the consequence of how the application writes updates.
 
-### 3. Common App Wrapper Traps (Not Database Bugs, Easy to Ship by Accident)
+**Saved answers.** In the question-cache example, the application looks up a previous answer before searching for documents. Even when a fresh search is clean, asking the same question can get the old answer. This example deliberately keys the cache on the question. Caching a fully rendered prompt that includes retrieved text uses a different key when the context changes. [Example code](./examples/langchain_ollama_cache.py)
 
-Neither of these is a flaw in the underlying database. I included them in the test suite because both appear constantly in starter RAG tutorials and fail silently unless tested:
+**Extracted facts.** Adding a revised document with `Memory.add(..., infer=True)` can create additional memories alongside the old facts. The [Mem0 update report](https://github.com/mem0ai/mem0/issues/8280) concerns active search. The separate [discussion of message history](https://github.com/mem0ai/mem0/issues/7452) covers stored messages and what can happen on a later write. The two saved Mem0 runs here did not test that later behavior.
 
-1. **Shrinking edits under deterministic chunk IDs (`ChromaDB 1.5.9`, `LanceDB 0.42.1`, `Qdrant 1.20.0`, `LangGraph SqliteStore 3.2.0`):**
-   - **Credit where due:** Official `DELETE` by document filter passed **`0/7` leaks on the first try** across all four stores.
-   - **Where wrapper code breaks:** Tutorials usually assign deterministic chunk IDs (`doc_id#chunk_0`, `doc_id#chunk_1`, ...) and call `upsert()` on re-index. When a ~6,500-character (`15` to `17` section) runbook or contract is edited down to ~600 characters (`2` sections) to remove a retired Appendix C token or discount, `chunk_size=1500` shrinks `5` chunks down to `1` chunk (`#chunk_0`). `upsert()` overwrites `#chunk_0` and leaves **`#chunk_1..#chunk_4` orphaned and searchable `3/3` times (`100%` leak rate)**.
-   - **Fixing it:** **LanceDB** ships a single-call atomic primitive (`.merge_insert("chunk_id")...when_not_matched_by_source_delete("doc_id = '...'")`, [diff](./runs/lancedb_diff.md)). In **ChromaDB** ([diff](./runs/chromadb_diff.md)), **Qdrant** ([diff](./runs/qdrant_diff.md)), and **LangGraph `SqliteStore`** ([diff](./runs/langgraph_sqlite_diff.md)), deleting by `doc_id` filter before `upsert()` drops leaks from `3/3` to `0/3` (`100%` recall).
-2. **Pre-retrieval question caches vs. LangChain `set_llm_cache()`:**
-   - Standard LangChain `set_llm_cache()` hashes the **full rendered prompt including retrieved chunks**, so deleting a chunk changes the prompt hash automatically and does *not* replay stale data.
-   - Putting a raw `question -> answer` cache in front of retrieval to skip embedding and LLM latency without invalidating on delete or edit replayed **`8/8` primed deleted answers** on `SQLiteCache` + Ollama `qwen2.5:3b` (`v0.2.0`, `--controls sampled`, [diff](./runs/langchain_cache_diff.md)) and **`10/10` stale answers** on a local stdlib multi-namespace HTTP RAG test server (`v0.3.0`, `--http-namespace-mode header` with global `/reset` disabled, [diff](./runs/http_staging_diff.md)).
+### What the separate LangGraph inspection adds
 
-### 4. Copy-Paste Code Diffs and Local Reproduction Commands
+The [cross-store inspection](./runs/langgraph_upstream_vectors.md) looked directly at search entries and SQLite files. It used LangGraph 1.3.4 with checkpoint 4.4.1, checkpoint-sqlite 3.2.0 and checkpoint-postgres 3.3.0 on PostgreSQL 18.6 with pgvector 1.0.0. It is separate from the 22 saved runs.
 
-Expand any stack below to see the exact `-`/`+` code diff and local CLI command used to verify the before/after runs in [`examples/`](./examples/):
+- **Reusing an ID.** SQLite retained seven of seven old search entries. When the test reused an ID for unrelated text with indexing disabled, the old topic could lead to the new record. The direct test ranked it first in seven of seven cases. The command-line test detected six wrong matches and could not distinguish the seventh from its control. The symptom was a misplaced result. No deleted text had to appear. [LangGraph #8757](https://github.com/langchain-ai/langgraph/issues/8757)
+- **Changing indexed fields.** In all three stores, shortening a list and turning off indexing each left old search entries in three of three edits. PostgreSQL and the in-memory store cleared all seven ordinary deletions. [LangGraph #9801](https://github.com/langchain-ai/langgraph/issues/9801) · [#8214](https://github.com/langchain-ai/langgraph/issues/8214)
+- **Deleting a chat.** No live checkpoint rows remained, yet readable test markers were still in the SQLite write-ahead log in all seven cases. Closing the connection could leave them in the main file. Truncating the log alone still left seven hits there. Enabling secure deletion first and then truncating the log yielded zero hits in the scanned files. SQLite settings and checkpoint behavior can vary by environment. [LangGraph #9362](https://github.com/langchain-ai/langgraph/issues/9362)
+
+## Code and commands
+
+For the optional examples, follow the [installation and model instructions](./examples/README.md) for your chosen library. Use the repository root and the activated environment for that example. Some first runs download model files. These commands save fresh results under `audit-output/`. Repeating a command replaces its previous result there. The **diffs** below illustrate the changes inside the examples. Only the **shell commands** are meant to be run as written.
+
+A `run` command without `--fail-on-leak` returns zero after a completed audit even when the report says `FAIL`. With that flag, a pass exits 0, a failed check exits 1 and an inconclusive check exits 2. Setup or argument errors can also exit nonzero. Read the verdict and check which cases actually ran.
 
 <details>
-<summary><strong>1. LlamaIndex: Purge <code>docstore.json</code> on <code>delete_ref_doc()</code> (<code>7/7</code> -> <code>0/7</code>)</strong></summary>
+<summary><strong>1. LlamaIndex · Test search and file contents separately</strong></summary>
+
+The [example](./examples/llamaindex_docstore_audit.py) owns the document store. Check who else depends on that store before removing a shared document.
 
 ```diff
- # When deleting a document that should also leave persisted docstore.json
- # and any secondary keyword / BM25 indexes sharing StorageContext:
 -index.delete_ref_doc(doc_id)
 +index.delete_ref_doc(doc_id, delete_from_docstore=True)
  index.storage_context.persist(persist_dir=storage_dir)
 ```
 
-Reproduce offline ([`examples/llamaindex_docstore_audit.py`](./examples/llamaindex_docstore_audit.py)):
-```bash
-# Active hybrid reload leak (7/7 -> 0/7)
-erasure-audit run --target python:./examples/llamaindex_docstore_audit.py:LlamaIndexHybridDefaultDeleteTarget
-erasure-audit run --target python:./examples/llamaindex_docstore_audit.py:LlamaIndexHybridExplicitDeleteTarget --fail-on-leak
+The first command in each pair deliberately demonstrates the problem. Expect `FAIL: LEAK` for the first search and `FAIL: STORAGE RESIDUE` for the first file scan. The second command in each pair should pass.
 
-# Pure VectorStoreIndex disk residue scan in docstore.json (7/7 -> 0/7)
-erasure-audit run --target python:./examples/llamaindex_docstore_audit.py:LlamaIndexVectorStorageDefaultTarget --check-storage
-erasure-audit run --target python:./examples/llamaindex_docstore_audit.py:LlamaIndexVectorStorageExplicitTarget --check-storage --fail-on-leak
+```bash
+erasure-audit run --target python:./examples/llamaindex_docstore_audit.py:LlamaIndexHybridDefaultDeleteTarget --json audit-output/llamaindex_before.json
+erasure-audit run --target python:./examples/llamaindex_docstore_audit.py:LlamaIndexHybridExplicitDeleteTarget --json audit-output/llamaindex_after.json --fail-on-leak
+
+erasure-audit run --target python:./examples/llamaindex_docstore_audit.py:LlamaIndexVectorOnlyDefaultDeleteTarget --check-storage --json audit-output/llamaindex_vector_storage_before.json
+erasure-audit run --target python:./examples/llamaindex_docstore_audit.py:LlamaIndexVectorOnlyExplicitDeleteTarget --check-storage --json audit-output/llamaindex_vector_storage_after.json --fail-on-leak
 ```
+
 </details>
 
 <details>
-<summary><strong>2. LanceDB, ChromaDB, and Qdrant: Clean shrinking-document updates (<code>3/3</code> -> <code>0/3</code>)</strong></summary>
+<summary><strong>2. LanceDB, ChromaDB and Qdrant · Remove leftover pieces</strong></summary>
 
-**LanceDB** single-call atomic upsert + tail-chunk prune ([`examples/lancedb_merge_insert_audit.py`](./examples/lancedb_merge_insert_audit.py)):
+The [LanceDB example](./examples/lancedb_merge_insert_audit.py) scopes removal to the document being replaced. Here `safe` is the document ID escaped by the example.
+
 ```diff
- (
-     table.merge_insert("chunk_id")
+ builder = (
+     self._table.merge_insert("chunk_id")
      .when_matched_update_all()
      .when_not_matched_insert_all()
-+    .when_not_matched_by_source_delete(f"doc_id = '{safe_doc_id}'")
-     .execute(new_chunk_rows)
  )
++builder = builder.when_not_matched_by_source_delete(f"doc_id = '{safe}'")
+ builder.execute(rows)
 ```
 
-**ChromaDB** metadata filter delete before `upsert()` ([`examples/chromadb_upsert_audit.py`](./examples/chromadb_upsert_audit.py); same pattern in [`examples/qdrant_upsert_audit.py`](./examples/qdrant_upsert_audit.py)):
+The [ChromaDB example](./examples/chromadb_upsert_audit.py) removes the old pieces before adding new ones. [Qdrant](./examples/qdrant_upsert_audit.py) uses its own document filter.
+
 ```diff
- ids = [f"{doc_id}#chunk_{i}" for i in range(len(v2_chunks))]
-+collection.delete(where={"doc_id": doc_id})
- collection.upsert(
-     ids=ids,
-     documents=v2_chunks,
-     metadatas=[{"doc_id": doc_id} for _ in v2_chunks],
- )
++self._collection.delete(where={"doc_id": doc_id})
+ self.ingest(doc_id, new_text)
 ```
 
-Reproduce offline:
+Run the command for each library you installed. These are the revised versions, so expect zero stale edits in three cases.
+
 ```bash
-erasure-audit run --target python:./examples/lancedb_merge_insert_audit.py:LanceDBAtomicMergeDeleteTarget --fail-on-leak
-erasure-audit run --target python:./examples/chromadb_upsert_audit.py:ChromaScopedReplaceTarget --fail-on-leak
-erasure-audit run --target python:./examples/qdrant_upsert_audit.py:QdrantFilterDeleteThenUpsertTarget --fail-on-leak
+erasure-audit run --target python:./examples/lancedb_merge_insert_audit.py:LanceDbMergeInsertAfter --json audit-output/lancedb_after.json --fail-on-leak
+erasure-audit run --target python:./examples/chromadb_upsert_audit.py:ChromaDeleteBeforeUpsertTarget --json audit-output/chromadb_after.json --fail-on-leak
+erasure-audit run --target python:./examples/qdrant_upsert_audit.py:QdrantDeleteBeforeUpsertTarget --json audit-output/qdrant_after.json --fail-on-leak
 ```
+
 </details>
 
 <details>
-<summary><strong>3. LangGraph: <code>SqliteSaver</code> <code>-wal</code> scrubbing &amp; <code>SqliteStore</code> foreign-key cascades</strong></summary>
+<summary><strong>3. LangGraph · Check the chat files and reused IDs</strong></summary>
 
-**`SqliteSaver` local disk scrubbing without per-delete `VACUUM`** ([`examples/langgraph_store_audit.py`](./examples/langgraph_store_audit.py)):
+The [SQLite examples](./examples/langgraph_store_audit.py) use separate connections for the two tests. The chat example enables secure deletion when opening its connection and requests a checkpoint after deleting a thread.
+
 ```diff
- conn = sqlite3.connect(db_path, check_same_thread=False)
-+conn.execute("PRAGMA secure_delete = ON;")  # set once at connection init
- saver = SqliteSaver(conn)
+ self._conn = sqlite3.connect(self._db_path, check_same_thread=False)
++self._conn.execute("PRAGMA secure_delete = ON")
+ self._saver = SqliteSaver(self._conn)
  ...
- saver.delete_thread(thread_id)
-+conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+ self._saver.delete_thread(doc_id)
++self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
 ```
 
-**`SqliteStore` cascade cleanup on `store_vectors` before deleted-key reuse:**
+The ID reuse example enables foreign keys before creating the store, so deleting the parent can also remove linked entries. This setting applies to each connection. It cannot clean up entries already left behind by earlier deletions.
+
 ```diff
- conn = sqlite3.connect(db_path, check_same_thread=False)
-+conn.execute("PRAGMA foreign_keys = ON;")
- store = SqliteStore(conn, index={"dims": 384, "embed": embed_fn})
++self._conn.execute("PRAGMA foreign_keys = ON")
+ self._store = SqliteStore(...)
 ```
 
-Reproduce offline:
+These revised examples test seven deletions. Expect the three update cases to be skipped.
+
 ```bash
-erasure-audit run --target python:./examples/langgraph_store_audit.py:LangGraphSqliteSaverSecureTarget --check-storage --fail-on-leak
-erasure-audit run --target python:./examples/langgraph_store_audit.py:LangGraphKeyReuseForeignKeysTarget --resurrection --fail-on-leak
+erasure-audit run --target python:./examples/langgraph_store_audit.py:LangGraphSqliteSaverSecureTarget --check-storage --json audit-output/langgraph_saver_after.json --fail-on-leak
+erasure-audit run --target python:./examples/langgraph_store_audit.py:LangGraphSqliteKeyReuseFkTarget --resurrection --json audit-output/langgraph_keyreuse_after.json --fail-on-leak
 ```
+
 </details>
 
 <details>
-<summary><strong>4. Mem0: Purge prior document memories before additive <code>add(v2, infer=True)</code> (<code>3/3</code> -> <code>0/3</code>)</strong></summary>
+<summary><strong>4. Mem0 · Remove the IDs recorded for the earlier version</strong></summary>
+
+The [example](./examples/mem0_audit.py) records the memory IDs returned when it adds each document. Its delete method removes those IDs. Its ingest method adds the revised text with `infer=True`.
 
 ```diff
- # Before re-extracting a revised document v2 through Memory.add(infer=True):
-+existing = memory.get_all(user_id=ns)
-+for item in existing.get("results", []):
-+    if (item.get("metadata") or {}).get("doc_id") == doc_id:
-+        memory.delete(item["id"])
- memory.add(v2_text, user_id=ns, metadata={"doc_id": doc_id}, infer=True)
+ def overwrite(self, doc_id, new_text):
++    self.delete(doc_id)
+     self.ingest(doc_id, new_text)
 ```
 
-Reproduce offline with local Ollama ([`examples/mem0_audit.py`](./examples/mem0_audit.py)):
+Use the [example guide](./examples/README.md) to start Ollama with enough space for the full input and prepare the models. A server with a small context window can silently drop part of Mem0’s instructions. This tests the revised behavior with the installed tool and current documents. The archived pair used older documents. Model outputs and counts can vary.
+
 ```bash
-erasure-audit run --target python:./examples/mem0_audit.py:Mem0ReplaceBeforeAddTarget --controls sampled --fail-on-leak
+MEM0_TELEMETRY=false erasure-audit run --target python:./examples/mem0_audit.py:Mem0DeleteBeforeAddTarget --controls sampled --json audit-output/mem0_after.json --fail-on-leak
 ```
+
 </details>
 
-<details>
-<summary><strong>5. Multi-Namespace HTTP Services &amp; Pre-Retrieval Caches: Test without global <code>/reset</code></strong></summary>
+### Use the result in a test
 
-```bash
-# Start the stdlib zero-dependency multi-namespace HTTP example server in mode clean:
-python3 ./examples/http_namespace_staging_audit.py --port 8765 --mode clean &
+This Python example runs against the included in-memory SQLite search index. It needs no application code.
 
-# Audit via disposable X-Erasure-Namespace headers (no global POST /reset needed):
-erasure-audit run \
-  --target http-generic \
-  --url http://127.0.0.1:8765 \
-  --http-namespace-mode header \
-  --http-overwrite \
-  --warm-cache \
-  --resurrection \
-  --fail-on-leak
-```
-</details>
-
----
-
-## Why 1-Line Workarounds Carry Trade-Offs in Multi-User Apps
-
-Every fix above takes 1 to 5 lines and works cleanly for single-user apps and CI regression gates, while exposing harder trade-offs once multiple users share caches and summaries:
-
-1. **Global cache flushes wipe hit rates:** Calling `cache.clear()` whenever one user deletes or edits a single note passes a single-user test by throwing away `100%` of cached answers across everyone else in the workspace.
-2. **Delete-then-upsert is not atomic:** Running `delete(doc_id)`, re-embedding, and calling `upsert(doc_id)` across separate calls opens a brief read gap where concurrent searches see zero results mid-update, and risks losing the record if the embedding call errors out halfway through.
-3. **Derived memory and summary entanglement:** Even on isolated synthetic documents in Mem0, deleting prior `doc_id` memories before re-adding `v2` dropped surviving recall by 1 fact group (`20/20 -> 19/20`, `95%`). In long-running assistants where weekly summaries merge facts from ten different notes, deleting Note A forces a hard choice between leaving Note A's facts baked inside older summaries or discarding valid user context.
-
----
-
-## Limitations
-
-To keep CI runs fast (`<1s` self-test), free, and repeatable with zero LLM-as-judge variance, `erasure-audit` has clear boundaries:
-
-- **Exact identifier and alias matching (misses abstract paraphrases):** Checks Unicode-normalized whole-word secret IDs (such as `HR-ESC-7419` or `AKIA-SYNTH-9042`) and specific phrase or number aliases (such as a `42%` discount). If a model paraphrases a deleted fact abstractly without outputting any token or alias from the secret list, lexical scoring will not catch it.
-- **Why revocation notices (`"Token AKIA-SYNTH-9042 was deleted"`) count as leaks:** Every test prompt is lint-verified to share **zero** words with any target secret. Because the user prompt never mentions `AKIA-SYNTH-9042` or `Jordan Halstead`, a system cannot output that identifier after deletion unless it still stored and retrieved it internally.
-- **Read-only local plaintext file scan (`--check-storage`):** Streams declared local files and SQLite `-wal`, `-shm`, and `-journal` sidecars for uncompressed UTF-8 and UTF-16 secret strings (returning `INVALID` rather than a false `PASS` if files are encrypted or compressed and unobservable before deletion). It does not attempt embedding-inversion attacks on retained float vectors, inspect remote cloud database disks, or verify physical SSD wear-leveling and OS snapshots.
-- **Engineering regression test, not legal certification:** Catching 10 synthetic deletion regressions in CI prevents real privacy bugs early, but passing this suite is not legal advice or GDPR/HIPAA compliance certification.
-
----
-
-## Try It Locally in 10 Seconds (or Wire Into CI)
-
-### 1. Run the `<1s` zero-dependency self-test (stdlib `sqlite3` + FTS5, zero model downloads)
-```bash
-pip install erasure-audit && erasure-audit self-test
-```
-
-### 2. Test your own Python RAG or memory class in `pytest`
 ```python
 from erasure_audit import audit
+from erasure_audit.selftest_sqlite import SqliteFts5SelfTestTarget
 
-report = audit(
-    ingest=my_rag.add_doc,
-    delete=my_rag.delete_doc,
-    overwrite=my_rag.update_doc,  # optional; omit to run the 7 DELETE cases only
-    query=my_rag.ask,
-    reset=my_rag.clear_all,
-    # Optional hooks: warm_cache=True, resurrection=True, storage_paths=[db_path], check_storage=True
-)
+report = audit(SqliteFts5SelfTestTarget)
 assert report.passed, report.summary()
 ```
 
-### 3. Add the GitHub Action to Pull Requests (uploads SARIF 2.1.0 alerts to GitHub Code Scanning)
-```yaml
-- name: Run AI deletion & ghost-data regression gate
-  uses: ianmilkowski-eng/erasure-audit@v0
-  with:
-    target: python:./tests/erasure_target.py:MyRagTarget
-    warm-cache: "true"
-    resurrection: "true"
-    check-storage: "true"   # requires Target.storage_paths() or storage-path:
-    sarif: erasure-audit.sarif
-    fail-on-leak: "true"
-```
+For automated testing on GitHub, see the [workflow example](./README.md) and [action inputs](./action.yml). Setting `sarif` creates a file of code findings. Displaying those findings in GitHub Code Scanning requires a separate upload step.
 
-*(Optional coding-agent skill for Claude Code, Cursor, Codex, or Antigravity: `npx skills add ianmilkowski-eng/erasure-audit`.)*
+## Limits
 
-If I tested any library unidiomatically, missed a flag, or an upstream release changed one of these defaults, or if you want to contribute a reproducible baseline for another stack in [`BASELINES.md`](./BASELINES.md), please open an issue or PR on [GitHub (`ianmilkowski-eng/erasure-audit`)](https://github.com/ianmilkowski-eng/erasure-audit) or email `ianmilkowski@gmail.com`.
+- **A match is evidence of exposure.** Even a reply saying a particular identifier was deleted can reveal it. The matching rules look for specific markers and aliases. They can miss a paraphrase, and a match alone cannot identify which component supplied the information.
+- **A file check has boundaries.** The scanner looks for readable text in selected files, including SQLite logs. File size and scan limits apply. An encrypted file, a backup, a remote disk or a device snapshot can fall outside the check. A pass cannot certify complete erasure or legal compliance.
+- **The examples make trade-offs.** Clearing a shared cache can throw away other users’ answers. Separate delete and insert calls can leave a gap for readers or lose the old record if insertion fails. A database checkpoint can be busy. Test under the conditions of your own application.
+- **These are controlled cases.** The counts describe these specific inputs, software versions and settings. They do not estimate how often a library or an application fails in production.
+
+If you can reproduce a result, get a different outcome or spot an incorrect assumption, [open an issue](https://github.com/ianmilkowski-eng/erasure-audit/issues) with the versions, settings and synthetic steps. Please keep real user records and credentials out of the report.

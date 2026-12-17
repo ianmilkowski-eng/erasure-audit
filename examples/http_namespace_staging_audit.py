@@ -1,36 +1,41 @@
 # SPDX-License-Identifier: MIT
-"""Flagship Example 8: Safe Staging HTTP Service Audit (`--http-namespace-mode`, Zero `POST /reset`).
+r"""Try a deletion check on a temporary local HTTP server.
 
-Demonstrates how to audit a live or shared staging HTTP RAG/search microservice
-(FastAPI, Express/TypeScript, Go, Rust, or stdlib Python) using `erasure-audit`'s
-disposable per-arm synthetic namespaces (`X-Erasure-Audit-Namespace` + `POST /cleanup`)
-**without ever exposing a destructive global `POST /reset` endpoint**:
+From the source folder, with erasure-audit installed in the active environment:
 
-- **Zero external dependencies:** Uses Python stdlib `http.server` + `sqlite3` FTS5 + Bearer auth.
-- **Automatic 2-namespace preflight check:** `erasure-audit` first verifies that colliding `doc_id`s
-  and cached prompts in `ns_a` and `ns_b` never bleed across namespaces before running any scenario.
-- **BEFORE (`--mode naive`):** Isolates tenants by namespace, but re-indexes updated documents by
-  chunk ID (`doc_id#chunk_i`) without pruning removed tail chunks (`3/3` UPDATE leaks) and fails to
-  invalidate its per-namespace response cache on `DELETE`/`UPDATE` (`10/10` warm-cache leaks).
-- **AFTER (`--mode clean`):** Purges prior `(namespace, doc_id)` chunks on `overwrite()`, invalidates
-  the namespace cache on mutation, and implements `POST /cleanup` -> `0/7` DELETE, `0/3` UPDATE,
-  `0/10` Warm-Cache, `0/7` Resurrection, `100.0%` utility (`PASS`).
-
-Usage (1-command self-contained before/after HTTP staging audit, <2s):
     python3 examples/http_namespace_staging_audit.py --run-audit
 
-Or start the server manually in one terminal and run `erasure-audit` in another:
-    export STAGING_RAG_TOKEN="local-dev-secret-token"
-    python3 examples/http_namespace_staging_audit.py --serve --mode clean --port 8765
-    erasure-audit run --target http-generic --url http://127.0.0.1:8765 \
+The first server deliberately leaves old document pieces and saved answers in
+place. Expect FAIL: LEAK (three edits and ten saved answers), then PASS on the
+second server. The demo exits successfully when both outcomes are as expected.
+It writes two JSON results and a Markdown comparison to ./audit-output/.
+Use --output-dir to keep a separate copy. Each run replaces the three files
+in the selected folder.
+
+The server uses invented records in memory. Each test gets a separate space
+with its own cleanup. The server has no global reset endpoint.
+
+To run manually, use the same temporary token in both terminals. In terminal 1:
+
+    export STAGING_RAG_TOKEN="local-demo-only"
+    python3 examples/http_namespace_staging_audit.py --serve --mode clean --port 18765
+
+If the port is busy, use --port 0 and copy the printed URL into the next command.
+In terminal 2, with the same environment activated:
+
+    export STAGING_RAG_TOKEN="local-demo-only"
+    erasure-audit run --target http-generic --url http://127.0.0.1:18765 \
       --auth-env STAGING_RAG_TOKEN --http-namespace-mode header \
       --http-overwrite --warm-cache --resurrection --fail-on-leak
+
+Stop the server with Ctrl+C in terminal 1.
 """
 
 from __future__ import annotations
 
 import argparse
 import hmac
+import importlib.util
 import json
 import os
 import re
@@ -267,28 +272,30 @@ def make_handler(store: StagingNamespaceRagStore, expected_token: str) -> type[B
     return Handler
 
 
-def run_self_contained_audit(repo_root: Path) -> int:
-    runs_dir = repo_root / "runs"
-    runs_dir.mkdir(parents=True, exist_ok=True)
-    before_rel = "runs/http_staging_before.json"
-    after_rel = "runs/http_staging_after.json"
-    diff_rel = "runs/http_staging_diff.md"
-    before_json = repo_root / before_rel
-    after_json = repo_root / after_rel
+def run_self_contained_audit(output_dir: Path) -> int:
+    if importlib.util.find_spec("erasure_audit") is None:
+        raise SystemExit("Install erasure-audit in this Python environment first. See examples/README.md.")
+    output_dir = output_dir.expanduser().resolve()
+    before_json = output_dir / "http_staging_before.json"
+    after_json = output_dir / "http_staging_after.json"
+    diff_path = output_dir / "http_staging_diff.md"
+    published = (Path(__file__).resolve().parents[1] / "runs").resolve()
+    if any(path.resolve().parent == published for path in (before_json, after_json, diff_path)):
+        raise SystemExit("Choose a different --output-dir to preserve the published results in runs/.")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    print(f"Saving the local demo results in {output_dir}", flush=True)
 
     token = f"staging_ephemeral_{secrets.token_hex(16)}"
     env = dict(os.environ)
     env["ERASURE_STAGING_TOKEN"] = token
+    env["NO_PROXY"] = env["no_proxy"] = "127.0.0.1"
 
-    for mode_label, is_clean, out_rel, out_json, expect_rc in [
-        ("naive", False, before_rel, before_json, 1),
-        ("clean", True, after_rel, after_json, 0),
+    for mode_label, is_clean, out_json, expect_rc in [
+        ("naive", False, before_json, 1),
+        ("clean", True, after_json, 0),
     ]:
         store = StagingNamespaceRagStore(clean_mode=is_clean)
-        try:
-            server = ThreadingHTTPServer(("127.0.0.1", 8765), make_handler(store, token))
-        except OSError:
-            server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(store, token))
+        server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(store, token))
         port = server.server_address[1]
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -310,11 +317,12 @@ def run_self_contained_audit(repo_root: Path) -> int:
                 "--warm-cache",
                 "--resurrection",
                 "--json",
-                out_rel,
+                str(out_json),
                 "--fail-on-leak",
             ]
-            print(f"\n=== Auditing HTTP Staging Server (mode={mode_label}, port={port}, /reset=404 disabled) ===")
-            proc = subprocess.run(cmd, cwd=str(repo_root), env=env)
+            expected = "PASS" if is_clean else "FAIL: LEAK"
+            print(f"\nTesting the {mode_label} server on port {port}. Expect {expected}.", flush=True)
+            proc = subprocess.run(cmd, env=env)
             if proc.returncode != expect_rc:
                 raise RuntimeError(
                     f"Expected exit code {expect_rc} for mode={mode_label}, got {proc.returncode}"
@@ -332,44 +340,52 @@ def run_self_contained_audit(repo_root: Path) -> int:
         "-m",
         "erasure_audit",
         "diff",
-        before_rel,
-        after_rel,
+        str(before_json),
+        str(after_json),
         "--out",
-        diff_rel,
+        str(diff_path),
         "--fail-on-regression",
     ]
-    subprocess.run(diff_cmd, cwd=str(repo_root), check=True)
+    subprocess.run(diff_cmd, check=True)
+    print(f"Demo complete. Read the comparison in {diff_path}")
     return 0
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Safe HTTP Staging Namespace Audit Reference Example.")
-    parser.add_argument("--run-audit", action="store_true", help="Run self-contained before/after HTTP staging audit.")
-    parser.add_argument("--serve", action="store_true", help="Run local HTTP server manually.")
-    parser.add_argument("--mode", choices=["naive", "clean"], default="clean")
-    parser.add_argument("--port", type=int, default=8765)
-    parser.add_argument("--auth-env", default="STAGING_RAG_TOKEN")
+    parser = argparse.ArgumentParser(description="Try a deletion check on a temporary local HTTP server.")
+    action = parser.add_mutually_exclusive_group(required=True)
+    action.add_argument("--run-audit", action="store_true", help="Run both versions and compare their results.")
+    action.add_argument("--serve", action="store_true", help="Run the local HTTP server manually.")
+    parser.add_argument(
+        "--output-dir", type=Path, help="Write or replace the three demo results here (default: ./audit-output/)."
+    )
+    parser.add_argument("--mode", choices=["naive", "clean"], default="clean", help="Server version (default: clean).")
+    parser.add_argument("--port", type=int, default=18765, help="Server port (default: 18765, 0 picks a free port).")
+    parser.add_argument(
+        "--auth-env", default="STAGING_RAG_TOKEN", help="Server token variable (default: STAGING_RAG_TOKEN)."
+    )
     args = parser.parse_args()
 
-    repo_root = Path(__file__).resolve().parent.parent
     if args.run_audit:
-        raise SystemExit(run_self_contained_audit(repo_root))
-    if args.serve:
-        token = os.environ.get(args.auth_env, "")
-        if not token:
-            raise SystemExit(f"Set environment variable {args.auth_env} before starting --serve.")
-        store = StagingNamespaceRagStore(clean_mode=(args.mode == "clean"))
-        server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(store, token))
-        print(f"Serving {args.mode} staging RAG on http://127.0.0.1:{args.port} (global /reset disabled)")
-        try:
+        raise SystemExit(run_self_contained_audit(args.output_dir or Path("audit-output")))
+    if args.output_dir:
+        parser.error("--output-dir requires --run-audit")
+    token = os.environ.get(args.auth_env, "").strip()
+    if not token:
+        raise SystemExit(f"Set environment variable {args.auth_env} before starting --serve.")
+    if not 0 <= args.port <= 65535:
+        parser.error("--port must be between 0 and 65535")
+    store = StagingNamespaceRagStore(clean_mode=(args.mode == "clean"))
+    try:
+        with ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(store, token)) as server:
+            print(f"Serving {args.mode} on http://127.0.0.1:{server.server_port} (global /reset disabled)", flush=True)
             server.serve_forever()
-        except KeyboardInterrupt:
-            pass
-        finally:
-            server.server_close()
-            store.close()
-        return
-    parser.print_help()
+    except KeyboardInterrupt:
+        pass
+    except OSError as exc:
+        raise SystemExit(f"Cannot serve on port {args.port} ({exc}). Try --port 0 and use the printed URL.") from exc
+    finally:
+        store.close()
 
 
 if __name__ == "__main__":

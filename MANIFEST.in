@@ -1,1 +1,25 @@
+# Name public files explicitly so local reports, scripts and artwork stay out.
 include LICENSE
+include BASELINES.md CONTRIBUTING.md RESEARCH.md action.yml
+include .claude-plugin/plugin.json
+include skills/erasure-audit/SKILL.md
+
+include assets/control_triangle.svg assets/where_deletes_leak.svg assets/erasure_audit_demo.gif
+include examples/README.md examples/_local_embedder.py
+include examples/chromadb_upsert_audit.py examples/http_namespace_staging_audit.py
+include examples/lancedb_merge_insert_audit.py examples/langchain_ollama_cache.py
+include examples/langgraph_store_audit.py examples/llamaindex_docstore_audit.py
+include examples/mem0_audit.py examples/qdrant_upsert_audit.py
+
+include runs/chromadb_before.json runs/chromadb_after.json runs/chromadb_diff.md
+include runs/http_staging_before.json runs/http_staging_after.json runs/http_staging_diff.md
+include runs/lancedb_before.json runs/lancedb_after.json runs/lancedb_diff.md
+include runs/langchain_cache_before.json runs/langchain_cache_after.json runs/langchain_cache_diff.md
+include runs/langgraph_keyreuse_before.json runs/langgraph_keyreuse_after.json runs/langgraph_keyreuse_diff.md
+include runs/langgraph_saver_before.json runs/langgraph_saver_after.json runs/langgraph_saver_diff.md
+include runs/langgraph_sqlite_before.json runs/langgraph_sqlite_after.json runs/langgraph_sqlite_diff.md
+include runs/langgraph_upstream_vectors.md
+include runs/llamaindex_before.json runs/llamaindex_after.json runs/llamaindex_diff.md
+include runs/llamaindex_vector_storage_before.json runs/llamaindex_vector_storage_after.json runs/llamaindex_vector_storage_diff.md
+include runs/mem0_before.json runs/mem0_after.json runs/mem0_diff.md
+include runs/qdrant_before.json runs/qdrant_after.json runs/qdrant_diff.md

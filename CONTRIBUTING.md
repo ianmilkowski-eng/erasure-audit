@@ -17,7 +17,7 @@ Contributions are welcome under the repository's **MIT License** ([LICENSE](./LI
 ## Out-of-Scope Contributions
 
 - Do not submit external runtime dependencies (`dependencies = []` in `src/erasure_audit/`), LLM-as-judge graders, cloud vendor SDK connectors, >10-case bundled suites, or non-MIT code (`Apache 2.0`, `GPLv3`, `MPL 2.0`).
-- Do not submit remediation engines, database scrubbers, or WAL-wiping helpers. `erasure-audit` is strictly a **read-only black-box diagnostic test harness**. Keep PRs focused on reproducible measurement, developer ergonomics, and clean adapter coverage.
+- Do not submit remediation engines, database scrubbers, or WAL-wiping helpers. The audit changes synthetic records in disposable test stores. The optional file scanner only reads files. Keep PRs focused on reproducible measurement, developer ergonomics, and clean adapter coverage.
 
 ## License Confirmation
 

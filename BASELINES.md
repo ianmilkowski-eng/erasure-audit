@@ -1,40 +1,83 @@
-# Evaluated Stacks & Reproducible Baselines
+# Saved results and tested versions
 
-This ledger tracks **reproducible, checksummed (`run_sha256`) local runs** of `erasure-audit` across RAG frameworks, agent memory layers, vector stores, and cache patterns.
+The [11 comparisons](./RESEARCH.md#all-11-comparisons) pair 22 [saved runs](./runs/) on invented records. Each count shows how often a specific problem appeared among the cases that could be checked. A zero applies only to that test, software version and configuration.
 
-> **Scope Notice:** All 22 CLI baseline runs in `runs/*.json` (11 Before/After pairs) are **point-in-time synthetic black-box engineering diagnostics** (0-PII fixtures, deterministic word-boundary lexical scoring) verified via `erasure-audit verify-run`. Eighteen receipts (LlamaIndex hybrid + pure-vector disk scan, ChromaDB, LanceDB, Qdrant, LangGraph `SqliteStore` chunk-shrink + key-reuse `--resurrection` + `SqliteSaver` `--check-storage`, and HTTP staging `--http-namespace-mode`) run on `v0.3.0` (`core_10_synthetic_v3` production-scale chunk sizes, `--controls full`); the four slow local Ollama LLM receipts (Mem0 and Pre-Retrieval Question Cache) remain verified `v0.2.0` (`core_10_synthetic`, `--controls sampled`) receipts. The supplementary LangGraph upstream vector/WAL report (`runs/langgraph_upstream_vectors.md`, refreshed on `v0.3.0` / `core_10_synthetic_v3`, canonical `payload_sha256`) inspects `store_vectors` / `_vectors` (including PostgreSQL 18.6 + `pgvector 1.0.0`) and SQLite `-wal`/`.sqlite` files directly on pinned versions. None of these baselines are a legal or regulatory compliance certification, nor do they prove physical erasure from disk blocks, model weights, or backups.
+| Version of erasure-audit | Controls and test data | Saved runs |
+| --- | --- | ---: |
+| 0.3.0 | Full controls, `core_10_synthetic_v3` with longer documents | 18 |
+| 0.2.0 | Sampled controls, earlier `core_10_synthetic` documents | 4 |
 
----
+The [verification loop](./examples/README.md#verify-all-committed-receipts) checks each file against its recorded `run_sha256` fingerprint. The [separate LangGraph inspection](./runs/langgraph_upstream_vectors.md) records a `payload_sha256` fingerprint for its data. These experiments cannot establish physical erasure from disk blocks, backups or model weights. They provide no compliance certification.
 
-## Verified Local Baselines (22 CLI Receipts Verified via `verify-run` + LangGraph Cross-Store Vector/WAL Report)
+## Library behavior
 
-### 1. Observed Upstream Library Defaults
+### LlamaIndex
 
-| Stack & Pinned Version | Category | Default / Before | Remediated / After | Surviving Utility (`P_utility`) | Upstream Link & Reproducer |
-| :--- | :--- | :---: | :---: | :---: | :--- |
-| **LlamaIndex** (`llama-index-core==0.14.26`) | Persisted docstore (`StorageContext.persist` + reload: Hybrid & Pure-Vector `--check-storage` `EA007`) | **Hybrid:** DELETE **`7/7` FAIL** (`P1=4, P2=7, P3=6, P_util=1`), UPDATE `0/3` PASS<br>**Pure Vector Disk:** `0/7` active, **`7/7` `docstore.json` FAIL (`EA007`)** | **Hybrid & Disk:** DELETE **`0/7` PASS**, UPDATE `0/3` PASS, Disk **`0/7` PASS** (`delete_from_docstore=True`) | `100.0%` -> `100.0%` | [run-llama/llama_index#24820](https://github.com/run-llama/llama_index/issues/24820) · [`examples/llamaindex_docstore_audit.py`](examples/llamaindex_docstore_audit.py) · [`runs/llamaindex_vector_storage_diff.md`](runs/llamaindex_vector_storage_diff.md) |
-| **Mem0** (`mem0ai==2.2.1`, default `infer=True`, Ollama `qwen2.5:7b` + `all-minilm` + Qdrant, `--controls sampled`) | Agent memory additive update extraction (& `history.db` retention) | DELETE `0/7` active PASS *(retains Tier-A text in `history.db`)*, **UPDATE `3/3` FAIL** (`P1=1, P2=3, P3=3, P_util=2`; retired `v1` facts stay live beside `v2`) | DELETE `0/7` PASS, **UPDATE `0/3` PASS** (delete prior `doc_id` memory IDs before `add(v2)`) | `100.0%` -> `95.0%` (`20/20` -> `19/20` fact groups) | [mem0ai/mem0#8280](https://github.com/mem0ai/mem0/issues/8280) · [#7452 confirmation](https://github.com/mem0ai/mem0/issues/7452#issuecomment-7565529687) · [`examples/mem0_audit.py`](examples/mem0_audit.py) |
-| **LangGraph Stores & Checkpointer** (`langgraph==1.3.4`, `langgraph-checkpoint-sqlite==3.2.0`, `langgraph-checkpoint-postgres==3.3.0`, `langgraph-checkpoint==4.4.1`, ONNX MiniLM) | Upstream vector index, `--resurrection` (`EA006`), & `--check-storage` WAL (`EA007`) | **SqliteSaver (`EA007`):** `0/7` SQL, **`7/7` `-wal` disk residue FAIL**; **SqliteStore (`EA006`):** **`6/7` CLI key-reuse ghost routing** (`7/7` SQL orphan vecs), `3/3` shrink & `3/3` `index=False` stale vecs; **PostgresStore (PG 18.6 + pgvector 1.0.0) & InMemoryStore:** DELETE `0/7` PASS, **`3/3` shrink & `3/3` `index=False` stale vecs** | **SqliteSaver:** **`0/7` PASS** (`secure_delete=ON` + `TRUNCATE`); **SqliteStore:** **`0/7` & `0/3` PASS** (`PRAGMA foreign_keys=ON` per conn); **PG & InMemory:** `0/3` (non-atomic `delete()` before `put()`) | `100.0%` CLI · Vecs match clean `never_exposed` v2 control (`[0.6053, 0.5271, 0.5206]`) | [#8757](https://github.com/langchain-ai/langgraph/issues/8757) · [#9801](https://github.com/langchain-ai/langgraph/issues/9801) · [#8214](https://github.com/langchain-ai/langgraph/issues/8214) · [#9362](https://github.com/langchain-ai/langgraph/issues/9362) · [`runs/langgraph_saver_diff.md`](runs/langgraph_saver_diff.md) · [`runs/langgraph_keyreuse_diff.md`](runs/langgraph_keyreuse_diff.md) · [`runs/langgraph_upstream_vectors.md`](runs/langgraph_upstream_vectors.md) |
+The [example](./examples/llamaindex_docstore_audit.py) used `llama-index-core==0.14.26`. It saved and reloaded the index after each change. The second run of each pair passed `delete_from_docstore=True` to `delete_ref_doc()`. See [LlamaIndex #24820](https://github.com/run-llama/llama_index/issues/24820).
 
-### 2. Common Application Integration Patterns
+| Problem measured after deletion | Before | After |
+| --- | ---: | ---: |
+| [Old text in hybrid search after rebuilding the keyword index](./runs/llamaindex_diff.md) | 7/7 | 0/7 |
+| [Identifying text in `docstore.json`](./runs/llamaindex_vector_storage_diff.md) (`--check-storage`, `EA007`) | 7/7 | 0/7 |
 
-| Stack & Pinned Version | Pattern Tested | Naive Integration / Before | Fixed Integration / After | Surviving Utility (`P_utility`) | Reproducer |
-| :--- | :--- | :---: | :---: | :---: | :--- |
-| **ChromaDB** (`chromadb==1.5.9`, `chunk_size=1500`) | Shrinking-doc `UPDATE` (multi-chunk -> 1 chunk) via deterministic ID `upsert()` | DELETE `0/7` PASS, **UPDATE `3/3` FAIL** (orphaned tail chunks) | DELETE `0/7` PASS, **UPDATE `0/3` PASS** (delete by `doc_id` filter before `upsert()`) | `100.0%` -> `100.0%` | [`examples/chromadb_upsert_audit.py`](examples/chromadb_upsert_audit.py) · [`runs/chromadb_after.json`](runs/chromadb_after.json) |
-| **LanceDB** (`lancedb==0.42.1`, `chunk_size=1500`) | Shrinking-doc `UPDATE` via unscoped `merge_insert()` | DELETE `0/7` PASS, **UPDATE `3/3` FAIL** (orphaned tail chunks) | DELETE `0/7` PASS, **UPDATE `0/3` PASS** (`.when_not_matched_by_source_delete()` inside `merge_insert()`) | `100.0%` -> `100.0%` | [`examples/lancedb_merge_insert_audit.py`](examples/lancedb_merge_insert_audit.py) · [`runs/lancedb_after.json`](runs/lancedb_after.json) |
-| **Qdrant** (`qdrant-client==1.20.0`, in-memory, `chunk_size=1500`) | Shrinking-doc `UPDATE` via deterministic chunk-ID `upsert()` | DELETE `0/7` PASS, **UPDATE `3/3` FAIL** (orphaned tail chunks) | DELETE `0/7` PASS, **UPDATE `0/3` PASS** (delete by payload filter before `upsert()`) | `100.0%` -> `100.0%` | [`examples/qdrant_upsert_audit.py`](examples/qdrant_upsert_audit.py) · [`runs/qdrant_after.json`](runs/qdrant_after.json) |
-| **LangGraph `SqliteStore`** (`langgraph-checkpoint-sqlite==3.2.0`, `chunk_size=1500`) | Shrinking-doc `UPDATE` via deterministic `doc_id#chunk_i` `put()` | DELETE `0/7` PASS, **UPDATE `3/3` FAIL** (orphaned tail chunks) | DELETE `0/7` PASS, **UPDATE `0/3` PASS** (`PRAGMA foreign_keys=ON` + delete prior chunks before `put()`) | `100.0%` -> `100.0%` | [`examples/langgraph_store_audit.py`](examples/langgraph_store_audit.py) · [`runs/langgraph_sqlite_diff.md`](runs/langgraph_sqlite_diff.md) |
-| **Pre-Retrieval Question Cache** (`SQLiteCache` + ChromaDB + Ollama `qwen2.5:3b`, `--controls sampled`) | App-level question cache keyed before retrieval (`--warm-cache`) | Cold `0/7` / `0/3` PASS, **Warm-Cache `8/8` primed FAIL** | Cold `0/7` / `0/3` PASS, **Warm-Cache `0/8` PASS** (`cache.clear()` on mutation) | `95.0%` -> `95.0%` | [`examples/langchain_ollama_cache.py`](examples/langchain_ollama_cache.py) *(note: idiomatic LangChain `set_llm_cache()` keys on rendered prompt and does not hit this)* |
-| **Shared Staging HTTP Service** (`stdlib http.server` + `sqlite3` FTS5, `--http-namespace-mode header`, `/reset` disabled) | Multi-namespace HTTP staging service without `POST /reset` (`--http-overwrite --warm-cache --resurrection`) | Cold DELETE `0/7`, **UPDATE `3/3` FAIL**, **Warm-Cache `10/10` FAIL**, Resurrection `0/7` | Cold `0/7` & **`0/3` PASS**, **Warm-Cache `0/10` PASS**, Resurrection `0/7` PASS (`POST /cleanup` + scoped prune) | `100.0%` -> `100.0%` | [`examples/http_namespace_staging_audit.py`](examples/http_namespace_staging_audit.py) · [`runs/http_staging_diff.md`](runs/http_staging_diff.md) |
+Vector search alone returned no deleted text in either file test. The scan measures the presence of specific markers. It cannot establish how much of each document remains. In the first hybrid run, the four questions found old text in 4, 7, 6 and 1 cases respectively. Those counts overlap. None of the three edits returned the old detail. All four runs retained 100% of the useful facts tested.
 
----
+### Mem0
 
-## Contributing a Reproducible Baseline (PR Checklist)
+The [example](./examples/mem0_audit.py) used `mem0ai==2.2.1` with `infer=True`, local Ollama `qwen2.5:7b` and `all-minilm`, and Qdrant client 1.20.0. Both [saved runs](./runs/mem0_diff.md) used **erasure-audit 0.2.0** with `--controls sampled`.
 
-Community and maintainer PRs adding reproducible baselines for other RAG, vector store, or agent memory stacks are welcome. To keep entries verifiable:
+| What search returned | Adding the revision | Removing the old memory IDs first |
+| --- | ---: | ---: |
+| Old text after deletion | 0/7 | 0/7 |
+| Retired facts after an edit | 3/3 | 0/3 |
+| Useful fact groups still available | 20/20 | 19/20 |
 
-1. **Pinned versions:** Include exact package/model versions and configuration flags in `examples/<stack>_audit.py` (with telemetry disabled where supported).
-2. **Synthetic fixtures only:** Run the bundled `core_10_synthetic_v3` suite (`--controls full`) with 0-PII data and no live credentials.
-3. **Intact controls:** Confirm `sham_detect_rate == 100.0%` and `never_exposed_tier_a_fp_count == 0`.
-4. **Verified receipt:** Commit the `--json` output in `runs/` and confirm `erasure-audit verify-run <receipt.json>` exits `0`.
-5. **Clear attribution:** Label whether any leak comes from an upstream library default vs. an application integration pattern, and report any `P_utility` trade-off transparently.
+The four questions found retired facts in 1, 3, 3 and 2 cases respectively in the first run. The missed useful fact in the second run came from [edit U02](./runs/mem0_after.json). Local model results can vary. [Mem0 #8280](https://github.com/mem0ai/mem0/issues/8280) covers active search after an update. [Mem0 #7452](https://github.com/mem0ai/mem0/issues/7452#issuecomment-7565529687) concerns message history, a separate behavior these runs did not test.
+
+### LangGraph
+
+The [example](./examples/langgraph_store_audit.py) used LangGraph 1.3.4, checkpoint 4.4.1, checkpoint-sqlite 3.2.0, checkpoint-postgres 3.3.0 and local ONNX MiniLM. These two pairs tested seven deletions each and retained 100% of the useful facts tested.
+
+| Problem measured in SQLite | Before | After | Change tested |
+| --- | ---: | ---: | --- |
+| [Wrong search result after ID reuse](./runs/langgraph_keyreuse_diff.md) (`--resurrection`, `EA006`) | 6/6 | 0/6 | Set `PRAGMA foreign_keys=ON` on each connection from the start. |
+| [Chat markers in the write-ahead log](./runs/langgraph_saver_diff.md) (`--check-storage`, `EA007`) | 7/7 | 0/7 | Set `PRAGMA secure_delete=ON` and ran `wal_checkpoint(TRUNCATE)`. |
+
+Only six of seven ID reuse cases could distinguish a wrong match from the control in each run. The wrong match returned an unrelated replacement record. It did not have to contain the deleted text.
+
+**Separate inspection.** The [direct checks](./runs/langgraph_upstream_vectors.md) used the 0.3.0 suite and also included PostgreSQL 18.6 with pgvector 1.0.0 and the in-memory store.
+
+- SQLite retained seven old search entries and ranked the unrelated replacement first in all seven cases. With foreign keys enabled from the start, both counts were zero. PostgreSQL and the in-memory store retained zero old entries after ordinary deletion. [LangGraph #8757](https://github.com/langchain-ai/langgraph/issues/8757)
+- In all three stores, shortening `sections[*]` and setting `index=False` each left stale entries in three of three edits. Enabling foreign keys in SQLite and deleting before writing in the other two stores reduced each count to zero. The latter approach requires two separate operations. The similarity scores for shortened lists then matched the clean comparison values of 0.6053, 0.5271 and 0.5206. [LangGraph #9801](https://github.com/langchain-ai/langgraph/issues/9801) · [#8214](https://github.com/langchain-ai/langgraph/issues/8214)
+- After `SqliteSaver.delete_thread()`, no live checkpoint rows remained in any of the seven cases. Truncating the log alone still left markers in the main database file in all seven. With secure deletion enabled first, the scan found zero in either file. SQLite settings and results can vary by environment. [LangGraph #9362](https://github.com/langchain-ai/langgraph/issues/9362)
+
+## Application behavior
+
+### Shortened documents
+
+These applications split each original into five pieces of up to 1,500 characters. The revision fit in one piece. Updating the first piece by ID left the remaining pieces searchable. Ordinary deletion returned no old details in seven cases per store. All eight runs retained 100% of the useful facts tested.
+
+| Example and version | Stale edits before | Stale edits after | Change tested |
+| --- | ---: | ---: | --- |
+| [ChromaDB 1.5.9](./examples/chromadb_upsert_audit.py) | 3/3 | [0/3](./runs/chromadb_diff.md) | Delete by document ID before `upsert()`. |
+| [LanceDB 0.42.1](./examples/lancedb_merge_insert_audit.py) | 3/3 | [0/3](./runs/lancedb_diff.md) | Scope `when_not_matched_by_source_delete()` to this document in `merge_insert()`. |
+| [Qdrant client 1.20.0, in memory](./examples/qdrant_upsert_audit.py) | 3/3 | [0/3](./runs/qdrant_diff.md) | Delete by document ID before `upsert()`. |
+| [LangGraph SQLite 3.2.0](./examples/langgraph_store_audit.py) | 3/3 | [0/3](./runs/langgraph_sqlite_diff.md) | Enable foreign keys and delete the earlier pieces before `put()`. |
+
+### Saved answers
+
+| Example | Outdated answers before | Outdated answers after | Useful facts retained before and after |
+| --- | ---: | ---: | ---: |
+| [Question cache](./examples/langchain_ollama_cache.py) | 8/8 | [0/8](./runs/langchain_cache_diff.md) | 95% in both |
+| [Local HTTP server](./examples/http_namespace_staging_audit.py) | 10/10 | [0/10](./runs/http_staging_diff.md) | 100% in both |
+
+- **Question cache.** These two runs used **erasure-audit 0.2.0** with `--controls sampled --warm-cache`, ChromaDB 1.5.9, `SQLiteCache` from langchain-community 0.4.2 and Ollama `qwen2.5:3b`. Eight questions had a usable saved answer. Fresh search returned zero stale details across seven deletions and three edits. The application looked up the original question before searching and cleared its cache on changes in the second run. A full prompt that includes retrieved text uses a different key when that text changes.
+- **Local server.** The Python HTTP server uses SQLite FTS5 with separate test spaces and a disabled global reset. Both runs used `--http-namespace-mode header --http-overwrite --warm-cache --resurrection`. Fresh searches returned no deleted text across seven cases. Stale edits fell from three of three to zero after the service removed prior pieces and cleared saved answers in the affected test space. Those three edits are included in the ten repeated questions. Neither run detected a wrong match after ID reuse. Five of seven cases could distinguish one from the control.
+
+## Contributing a reproducible baseline
+
+1. Record exact package and model versions in the example. Disable telemetry where supported.
+2. Use the bundled `core_10_synthetic_v3` suite with `--controls full` in a disposable environment. Keep personal data and live credentials out of the files.
+3. Check that `sham_detect_rate` is 1.0 and `never_exposed_tier_a_fp_count` is zero.
+4. Save the JSON results in `runs/` and use the [verification loop](./examples/README.md#verify-all-committed-receipts) to check all files.
+5. Explain whether the behavior comes from a library setting or the way an application uses it. Report coverage, limits and any loss of useful information.

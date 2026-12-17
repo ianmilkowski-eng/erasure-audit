@@ -14,6 +14,26 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 class TestPackagingMetadata(unittest.TestCase):
+    def test_public_extras_are_named_individually(self) -> None:
+        manifest = (REPO_ROOT / "MANIFEST.in").read_text(encoding="utf-8")
+        included = set()
+        for line in manifest.splitlines():
+            words = line.partition("#")[0].split()
+            if not words:
+                continue
+            self.assertEqual(words[0], "include")
+            for name in words[1:]:
+                with self.subTest(name=name):
+                    self.assertFalse(any(ch in name for ch in "*?[]"))
+                    self.assertFalse(name.endswith(".local.json"))
+                    self.assertTrue((REPO_ROOT / name).is_file())
+                    included.add(name)
+        self.assertEqual(sum(n.startswith("runs/") and n.endswith(".json") for n in included), 22)
+        self.assertIn("assets/erasure_audit_demo.gif", included)
+        self.assertIn("examples/http_namespace_staging_audit.py", included)
+        config = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        self.assertIn('erasure_audit = ["data/core_10_synthetic.json"]', config)
+
     def test_pure_mit_license_and_version_sync(self) -> None:
         license_file = REPO_ROOT / "LICENSE"
         patents_file = REPO_ROOT / "PATENTS.md"

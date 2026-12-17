@@ -4,11 +4,14 @@
 from __future__ import annotations
 
 import copy
+import inspect
 import json
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
+from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 from erasure_audit import (
     Target,
@@ -118,6 +121,22 @@ class TestDiffAndReporters(unittest.TestCase):
             rc_reg = cli_main(["diff", str(p_after), str(p_before), "--fail-on-regression"])
             self.assertEqual(rc_reg, 1)
 
+    def test_reports_distinguish_partial_key_reuse_coverage(self) -> None:
+        clean = audit(SqliteFts5SelfTestTarget, resurrection=True, limit=2)
+        partial = replace(clean, resurrection_key_reuse_ghost_observable_count=1)
+        self.assertIn("0/2 (ghost: 0/1 observable)", render_ascii_report(partial))
+        self.assertIn("`0` ghost-index / `1` observable", render_stakeholder_markdown(partial))
+        blocked = replace(clean, resurrection_key_reuse_ghost_observable_count=0)
+        self.assertIn("0/2 (ghost: unobservable)", render_ascii_report(blocked))
+
+    def test_utility_row_does_not_pass_a_recall_collapse(self) -> None:
+        clean = audit(SqliteFts5SelfTestTarget, limit=2)
+        collapsed = replace(clean, surviving_recall_del=0.70, verdict=VERDICT_FAIL_RECALL, exit_code=1)
+        for render in (render_ascii_report, render_stakeholder_markdown):
+            row = next(line for line in render(collapsed).splitlines() if "Utility (" in line)
+            self.assertIn("70.0%", row)
+            self.assertIn("FAIL", row)
+
     def test_sarif_210_reporter_and_cli_flag(self) -> None:
         self.assertEqual(
             _sarif_artifact_uri("python:./examples/llamaindex_docstore_audit.py:Target"),
@@ -154,16 +173,11 @@ class TestDiffAndReporters(unittest.TestCase):
             self.assertNotIn("://", phys["artifactLocation"]["uri"])
             self.assertEqual(phys["artifactLocation"]["uriBaseId"], "%SRCROOT%")
             self.assertGreaterEqual(phys["region"]["startLine"], 1)
-        # Running inside the repo resolves the real Python file, not the dummy fallback
-        if leaky.target_metadata.get("source_file"):
             self.assertEqual(
-                run_obj["results"][0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"],
-                "src/erasure_audit/selftest_sqlite.py",
+                phys["artifactLocation"]["uri"],
+                leaky.target_metadata.get("source_file", "erasure-audit-target.json"),
             )
-            self.assertGreater(
-                run_obj["results"][0]["locations"][0]["physicalLocation"]["region"]["startLine"],
-                1,
-            )
+            self.assertEqual(phys["region"]["startLine"], leaky.target_metadata.get("source_line", 1))
         self.assertIn(SCOPE_DISCLAIMER, run_obj["invocations"][0]["properties"]["disclaimer"])
 
         # Explicit artifact_uri override works for HTTP targets or custom paths
@@ -197,6 +211,47 @@ class TestDiffAndReporters(unittest.TestCase):
             self.assertEqual(parsed["version"], "2.1.0")
             self.assertEqual(parsed["runs"][0]["results"], [])
             self.assertEqual(parsed["runs"][0]["invocations"][0]["properties"]["verdict"], VERDICT_PASS)
+
+    def test_sarif_prefers_local_class_then_local_factory(self) -> None:
+        def make_target() -> SqliteFts5SelfTestTarget:
+            return SqliteFts5SelfTestTarget(with_triggers=False)
+
+        checkout = Path(__file__).resolve().parents[1]
+        class_path = Path(inspect.getfile(SqliteFts5SelfTestTarget)).resolve()
+        # An installed class lives outside the source tree. Its local caller is
+        # the nearest file a reader can actually open in this checkout.
+        local_class = class_path == checkout / "src/erasure_audit/selftest_sqlite.py"
+        cases = [
+            (checkout, SqliteFts5SelfTestTarget if local_class else make_target),
+            (checkout / "tests", make_target),
+        ]
+        for root, expected in cases:
+            with self.subTest(root=root), patch.object(Path, "cwd", return_value=root):
+                report = audit(make_target, limit=1)
+                uri = Path(inspect.getfile(expected)).resolve().relative_to(root).as_posix()
+                line = inspect.getsourcelines(expected)[1]
+                self.assertEqual(report.target_metadata["source_file"], uri)
+                self.assertEqual(report.target_metadata["source_line"], line)
+                result = json.loads(render_sarif_json(report))["runs"][0]["results"][0]
+                location = result["locations"][0]["physicalLocation"]
+                self.assertEqual(location["artifactLocation"]["uri"], uri)
+                self.assertEqual(location["region"]["startLine"], line)
+
+    def test_sarif_rejects_paths_outside_the_checkout(self) -> None:
+        for path in (
+            r"C:\work\service.py", r"\\host\share\service.py", "file:/work/service.py",
+            ".//work/service.py", "~/service.py", "../module/service.py",
+            ".venv/lib/site-packages/module.py", "pkg/%2e%2e/service.py",
+        ):
+            with self.subTest(path=path):
+                self.assertEqual(_sarif_artifact_uri("http-generic", explicit_uri=path), "erasure-audit-target.json")
+                self.assertEqual(_sarif_artifact_uri(f"python:{path}:Target"), "erasure-audit-target.json")
+        self.assertEqual(_sarif_artifact_uri(r"python:.\app\service.py:Target"), "app/service.py")
+        self.assertEqual(_sarif_artifact_uri("custom", explicit_uri="my app/#1.py"), "my%20app/%231.py")
+        leaky = audit(lambda: SqliteFts5SelfTestTarget(with_triggers=False), limit=1)
+        original = json.loads(render_sarif_json(leaky))
+        invalid = json.loads(render_sarif_json(leaky, artifact_uri="../outside.py"))
+        self.assertEqual(invalid["runs"][0]["results"], original["runs"][0]["results"])
 
     def test_sarif_emits_ea003_alongside_cold_leaks(self) -> None:
         class _BothColdAndWarmLeaky(Target):

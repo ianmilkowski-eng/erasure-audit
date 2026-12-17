@@ -8,15 +8,7 @@ Demonstrates an Integration Footgun Pattern using unmodified `lancedb==0.42.1`:
 - Adding LanceDB's built-in scoped clause `.when_not_matched_by_source_delete(f"doc_id = '{doc_id}'")`
   removes orphaned chunks atomically during the same `merge_insert` (`0/3` leaks).
 
-Usage:
-    erasure-audit run \
-      --target python:./examples/lancedb_merge_insert_audit.py:LanceDbMergeInsertBefore \
-      --json runs/lancedb_before.json --fail-on-leak
-    erasure-audit run \
-      --target python:./examples/lancedb_merge_insert_audit.py:LanceDbMergeInsertAfter \
-      --json runs/lancedb_after.json --fail-on-leak
-    erasure-audit diff runs/lancedb_before.json runs/lancedb_after.json \
-      --out runs/lancedb_diff.md --fail-on-regression
+See examples/README.md for setup, commands and expected results.
 """
 
 from __future__ import annotations

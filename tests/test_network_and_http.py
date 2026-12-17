@@ -9,6 +9,7 @@ import os
 import threading
 import unittest
 import warnings
+from unittest.mock import patch
 from typing import Any, Dict, Tuple
 
 from erasure_audit import (
@@ -175,6 +176,17 @@ class TestNetworkAndHttp(unittest.TestCase):
                 allow_private_net=True,
                 resolver=lambda h, p: ["10.0.0.5", "93.184.216.34"],
             )
+
+    def test_local_requests_ignore_system_proxy(self) -> None:
+        server, url, _ = _start_test_http_server("demo")
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        with patch.dict(os.environ, {"LOCAL_TEST_TOKEN": "demo"}), patch(
+            "urllib.request.getproxies", return_value={"http": "http://127.0.0.1:1"}
+        ), patch("urllib.request.proxy_bypass", return_value=False):
+            target = HttpGenericTarget(url, auth_env="LOCAL_TEST_TOKEN")
+            target.ingest("example", "local marker")
+            self.assertIn("local marker", target.query("marker"))
 
     def test_http_target_end_to_end_and_auth_secret_redaction(self) -> None:
         secret = "SYNTH_SUPER_SECRET_TOKEN_998877"

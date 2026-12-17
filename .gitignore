@@ -16,3 +16,4 @@ venv/
 *.sqlite3
 .chroma/
 chroma_db/
+audit-output/

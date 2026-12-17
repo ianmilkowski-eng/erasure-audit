@@ -46,12 +46,21 @@ jobs:
       - name: Verify committed run artifacts
         run: |
           for f in runs/*.json; do
-            [ -f "$f" ] && erasure-audit verify-run "$f"
+            erasure-audit verify-run "$f"
           done
 
-      - name: Build wheel & sdist and verify pure MIT LICENSE packaging
+      - name: Build both packages and check that local files stay out
         run: |
-          python -m build --outdir dist_ci
+          # Only add dummy files in a throwaway copy.
+          source_dir="$(mktemp -d)"
+          trap 'rm -rf "$source_dir"' EXIT
+          cp -R .claude-plugin assets examples runs skills src tests \
+            README.md BASELINES.md CONTRIBUTING.md RESEARCH.md \
+            LICENSE MANIFEST.in action.yml pyproject.toml "$source_dir/"
+          touch "$source_dir"/runs/unreviewed.{local.json,json,md} \
+            "$source_dir"/examples/unreviewed.py "$source_dir"/assets/unreviewed.{gif,svg} \
+            "$source_dir"/src/erasure_audit/data/unreviewed.{local.json,json}
+          python -m build "$source_dir" --outdir "$PWD/dist_ci"
           python - <<'PY'
           import tarfile, zipfile
           from pathlib import Path
@@ -62,15 +71,31 @@ jobs:
 
           with zipfile.ZipFile(whls[0]) as zf:
               names = zf.namelist()
+              assert not any("/unreviewed." in n for n in names), names
               assert any(n.endswith("LICENSE") and ".dist-info" in n for n in names), names
               assert not any(n.endswith("PATENTS.md") for n in names), names
               assert any(n.endswith("erasure_audit/data/core_10_synthetic.json") for n in names), names
 
           with tarfile.open(sdists[0], "r:gz") as tf:
               names = tf.getnames()
+              assert not any("/unreviewed." in n for n in names), names
+              included = {n.split("/", 1)[-1] for n in names}
+              for folder in ("assets", "examples", "runs"):
+                  required = {str(p) for p in Path(folder).iterdir() if p.is_file()}
+                  assert required <= included, required - included
               assert any(n.endswith("/LICENSE") for n in names), names
               assert not any(n.endswith("/PATENTS.md") for n in names), names
               assert any(n.endswith("core_10_synthetic.json") for n in names), names
 
           print("Verified wheel & sdist contents:", whls[0].name, sdists[0].name)
           PY
+
+      - name: Test the installed wheel outside the checkout
+        run: |
+          python -m venv "$RUNNER_TEMP/installed"
+          . "$RUNNER_TEMP/installed/bin/activate"
+          python -m pip install --no-index dist_ci/*.whl
+          tar -xzf dist_ci/*.tar.gz -C "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP"/erasure_audit-*/
+          erasure-audit self-test
+          python -W error -m unittest discover -s tests -v

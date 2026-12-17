@@ -13,13 +13,7 @@ Note: On first run, ChromaDB's `DefaultEmbeddingFunction` downloads a ~79 MB loc
 ONNX MiniLM embedding model into `~/.cache/chroma/onnx_models/`. Telemetry is
 explicitly disabled via `Settings(anonymized_telemetry=False)`.
 
-Usage:
-    erasure-audit run --target python:./examples/chromadb_upsert_audit.py:ChromaNaiveUpsertTarget \
-        --json runs/chromadb_before.json
-    erasure-audit run --target python:./examples/chromadb_upsert_audit.py:ChromaDeleteBeforeUpsertTarget \
-        --json runs/chromadb_after.json
-    erasure-audit diff runs/chromadb_before.json runs/chromadb_after.json \
-        --out runs/chromadb_diff.md
+See examples/README.md for setup, commands and expected results.
 """
 
 from __future__ import annotations

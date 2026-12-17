@@ -14,18 +14,7 @@ Demonstrates an Integration Footgun Pattern in local LLM RAG applications:
   after deletion/update, while `LangChainCachedRagAfter` calls `SQLiteCache.clear()` on mutation
   and passes with `0` warm-cache leaks.
 
-Prerequisites (local only, zero cloud API calls):
-    pip install "chromadb==1.5.9" "langchain-community==0.4.2"
-    ollama serve  # loopback 127.0.0.1:11434
-    ollama pull qwen2.5:3b  # Apache 2.0, ~1.9 GB one-time local pull
-
-Usage:
-    erasure-audit run --target python:./examples/langchain_ollama_cache.py:LangChainCachedRagBefore \
-        --warm-cache --json runs/langchain_cache_before.json
-    erasure-audit run --target python:./examples/langchain_ollama_cache.py:LangChainCachedRagAfter \
-        --warm-cache --json runs/langchain_cache_after.json
-    erasure-audit diff runs/langchain_cache_before.json runs/langchain_cache_after.json \
-        --out runs/langchain_cache_diff.md
+See examples/README.md for setup, commands and expected results.
 """
 
 from __future__ import annotations

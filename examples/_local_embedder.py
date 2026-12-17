@@ -70,17 +70,21 @@ class LocalMiniLMEmbedder:
         except ImportError as exc:
             raise ImportError(
                 "Standalone ONNX example embedder requires 'onnxruntime', 'tokenizers', and 'numpy'. "
-                "Install them with: pip install onnxruntime tokenizers numpy"
+                "Follow the pinned installation in examples/README.md."
             ) from exc
 
         self._np = np
         model_path, tok_path = _ensure_model_files(cache_dir or _default_cache_dir())
 
         self._tokenizer = Tokenizer.from_file(str(tok_path))
+        if not hasattr(self._tokenizer, "enable_truncation"):
+            raise RuntimeError("Incompatible tokenizers version. Install tokenizers==0.23.3 as in examples/README.md.")
         self._tokenizer.enable_truncation(max_length=_MAX_LENGTH)
         self._tokenizer.enable_padding(pad_id=0, pad_token="[PAD]")
 
         opts = ort.SessionOptions()
+        # Small batches on a local machine do not need a full CPU thread pool.
+        opts.intra_op_num_threads = 2
         opts.log_severity_level = 3
         self._session = ort.InferenceSession(
             str(model_path),

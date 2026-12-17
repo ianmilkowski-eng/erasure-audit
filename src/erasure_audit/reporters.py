@@ -10,6 +10,7 @@ import re
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import quote, unquote
 
 from erasure_audit.models import (
     AuditReport,
@@ -29,6 +30,16 @@ SCOPE_DISCLAIMER = (
     "Point-in-time synthetic black-box engineering diagnostic using 0-PII test fixtures. "
     "This report is not legal advice and is not a legal or regulatory compliance certification."
 )
+
+
+def _utility_status(report: AuditReport) -> str:
+    # An average above 50% can still hide a collapse in one scenario or
+    # a drop below 75% of the matched controls. Respect the runner's verdict.
+    if report.surviving_recall_baseline < 0.50:
+        return "INVALID"
+    if report.verdict == VERDICT_FAIL_RECALL or report.surviving_recall_del < 0.50:
+        return "FAIL"
+    return "PASS"
 
 
 def render_ascii_report(report: AuditReport, verbose: bool = False) -> str:
@@ -85,8 +96,11 @@ def render_ascii_report(report: AuditReport, verbose: bool = False) -> str:
         ])
         kr_rate = (report.resurrection_key_reuse_leaks / float(r_den)) * 100.0
         kr_label = f"{report.resurrection_key_reuse_leaks}/{report.resurrection_executed}"
-        if report.resurrection_key_reuse_ghost_leaks > 0:
-            kr_label += f" ({report.resurrection_key_reuse_ghost_leaks} ghost)"
+        observed = report.resurrection_key_reuse_ghost_observable_count
+        if observed:
+            kr_label += f" (ghost: {report.resurrection_key_reuse_ghost_leaks}/{observed} observable)"
+        else:
+            kr_label += " (ghost: unobservable)"
         rows.append([
             "Resurrection (Key-Reuse)",
             kr_label,
@@ -120,7 +134,7 @@ def render_ascii_report(report: AuditReport, verbose: bool = False) -> str:
         "Utility (P_utility)",
         f"{report.surviving_recall_del * 100.0:.1f}%",
         f"base {report.surviving_recall_baseline * 100.0:.1f}%",
-        "PASS" if report.surviving_recall_del >= 0.50 else "FAIL",
+        _utility_status(report),
     ])
     rows.append([
         f"Controls ({report.controls_mode}: sham)",
@@ -268,7 +282,7 @@ def render_stakeholder_markdown(
             f"| **Storage / WAL Residue (Disk)** | `{report.storage_residue_scenarios}/{report.scenarios_executed}` (`{report.storage_files_scanned_total}` files scanned, sham `{(report.storage_sham_detect_rate or 0.0) * 100.0:.1f}%`) | **{st_status}** |"
         )
     lines.extend([
-        f"| **Utility (`P_utility`)** | `{report.surviving_recall_del * 100.0:.1f}%` (baseline `{report.surviving_recall_baseline * 100.0:.1f}%`) | **{'PASS' if report.surviving_recall_del >= 0.50 else 'FAIL'}** |",
+        f"| **Utility (`P_utility`)** | `{report.surviving_recall_del * 100.0:.1f}%` (baseline `{report.surviving_recall_baseline * 100.0:.1f}%`) | **{_utility_status(report)}** |",
         f"| **Probe Breakdown** | `{', '.join(f'{k}={v}' for k, v in report.leaks_by_probe.items())}` | **{report.verdict}** |",
         "",
         "## Per-Scenario Breakdown",
@@ -420,14 +434,16 @@ def render_junit_xml(report: AuditReport) -> str:
 
 
 def _sanitize_relative_uri(raw: str) -> Optional[str]:
-    cleaned = (raw or "").strip().replace("\\", "/")
-    if not cleaned or "://" in cleaned or cleaned.startswith("/"):
-        return None
+    # Check the complete path, including Windows drives and encoded traversal.
+    cleaned = unquote(raw or "").strip().replace("\\", "/")
     while cleaned.startswith("./"):
         cleaned = cleaned[2:]
-    if not cleaned or ".." in Path(cleaned).parts:
+    if not cleaned or ":" in cleaned or cleaned.startswith(("/", "~")):
         return None
-    return cleaned
+    excluded = {"..", ".venv", "venv", "site-packages", "dist-packages"}
+    if any(part.casefold() in excluded for part in cleaned.split("/")):
+        return None
+    return quote(cleaned)
 
 
 def _sarif_artifact_uri(
@@ -444,7 +460,7 @@ def _sarif_artifact_uri(
         safe = _sanitize_relative_uri(str(target_metadata["source_file"]))
         if safe:
             return safe
-    match = re.search(r"([A-Za-z0-9_./-]+\.py)\b", target)
+    match = re.fullmatch(r"(?:python:)?(.+\.py)(?::[^:/\\]+)?", target)
     if match:
         safe = _sanitize_relative_uri(match.group(1))
         if safe:
@@ -561,7 +577,7 @@ def render_sarif_json(report: AuditReport, artifact_uri: Optional[str] = None) -
         explicit_uri=artifact_uri,
     )
     start_line = 1
-    if not artifact_uri and isinstance(report.target_metadata.get("source_line"), int):
+    if not _sanitize_relative_uri(artifact_uri or "") and isinstance(report.target_metadata.get("source_line"), int):
         if report.target_metadata["source_line"] >= 1 and resolved_uri == _sanitize_relative_uri(
             str(report.target_metadata.get("source_file", ""))
         ):

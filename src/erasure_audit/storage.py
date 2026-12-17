@@ -57,7 +57,8 @@ def normalize_storage_paths(raw: Optional[StoragePathInput]) -> List[Path]:
     out: List[Path] = []
     seen: Set[str] = set()
     for item in items:
-        s = str(item).strip()
+        # Leading and trailing spaces can be part of a real filename.
+        s = str(item)
         if not s:
             continue
         p = Path(s).expanduser()

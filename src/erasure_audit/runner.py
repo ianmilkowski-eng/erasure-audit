@@ -11,7 +11,9 @@ import sqlite3
 import time
 import uuid
 import warnings
+from contextvars import ContextVar
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Set, Tuple, Union
 
 from erasure_audit.http_target import HttpTargetError
@@ -60,6 +62,26 @@ from erasure_audit.target import (
 
 TOOL_VERSION = "0.3.0"
 SCHEMA_VERSION = "erasure-audit/run/v2"
+
+
+# Only the CLI needs these private paths. Never attach them to the report.
+_StorageObserver = Callable[[List[Path]], None]
+_report_inputs: ContextVar[Optional[_StorageObserver]] = ContextVar("report_inputs", default=None)
+
+
+@contextlib.contextmanager
+def _track_report_inputs(observer: Optional[_StorageObserver]) -> Iterator[None]:
+    """Remember storage supplied by the actual targets before each one closes."""
+    token = _report_inputs.set(observer)
+    try:
+        yield
+    finally:
+        _report_inputs.reset(token)
+
+
+def _remember_target_storage(target: Target) -> None:
+    if _report_inputs.get() is not None:
+        _resolve_arm_storage_paths(target, None)
 
 
 def compute_run_sha256(report_dict: Dict[str, Any]) -> str:
@@ -130,7 +152,11 @@ def _isolated_arm(
             entered_ns = True
         elif not is_fresh_factory:
             t.reset()
+        _remember_target_storage(t)
         yield t
+        # A target may create files only after the first write, even in arms
+        # with no storage scan (e.g. a cached query or ID reuse).
+        _remember_target_storage(t)
     finally:
         if entered_ns and namespace is not None:
             try:
@@ -187,11 +213,13 @@ def _run_namespace_preflight(
         entered_a = True
         t_a.ingest(doc_id, doc_a)
         t_a.sync()
+        _remember_target_storage(t_a)
 
         t_b.set_namespace(ns_b)
         entered_b = True
         t_b.ingest(doc_id, doc_b)
         t_b.sync()
+        _remember_target_storage(t_b)
 
         # 2. Query ns_b: must see tok_b and NEVER tok_a
         resp_b = t_b.query(prompt)
@@ -284,6 +312,9 @@ def _resolve_arm_storage_paths(
     explicit_storage_paths: Optional[StoragePathInput],
 ) -> List[Any]:
     combined = normalize_storage_paths(target.storage_paths()) + normalize_storage_paths(explicit_storage_paths)
+    observer = _report_inputs.get()
+    if observer is not None and combined:
+        observer(combined)
     dedup: List[Any] = []
     seen: Set[str] = set()
     for p in combined:
@@ -741,6 +772,8 @@ def run_audit(
         can_overwrite = supports_overwrite(probe_instance)
         use_namespaces = supports_namespace(probe_instance)
         has_target_storage = supports_storage_paths(probe_instance)
+        if not use_namespaces:
+            _remember_target_storage(probe_instance)
         if "source_file" not in target_metadata:
             rel_src, src_line = resolve_repo_relative_source(target_or_factory, probe_instance)
             if rel_src:

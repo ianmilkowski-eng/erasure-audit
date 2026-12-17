@@ -54,8 +54,12 @@ Homepage = "https://github.com/ianmilkowski-eng/erasure-audit"
 Repository = "https://github.com/ianmilkowski-eng/erasure-audit"
 Issues = "https://github.com/ianmilkowski-eng/erasure-audit/issues"
 
+[tool.setuptools]
+include-package-data = false
+
 [tool.setuptools.packages.find]
 where = ["src"]
+include = ["erasure_audit", "erasure_audit.data"]
 
 [tool.setuptools.package-data]
-erasure_audit = ["data/*.json"]
+erasure_audit = ["data/core_10_synthetic.json"]

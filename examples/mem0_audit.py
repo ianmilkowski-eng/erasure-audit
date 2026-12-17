@@ -5,6 +5,8 @@ Audits unmodified `mem0ai==2.2.1` in its **actual default `infer=True` LLM memor
 using local loopback Ollama (`qwen2.5:7b` + `all-minilm`, zero cloud API calls, `MEM0_TELEMETRY=false`)
 and local Qdrant:
 
+The following counts describe the saved 0.2.0 runs. Local model results can vary.
+
 - **BEFORE (`Mem0DefaultAdditiveTarget`):**
   - `DELETE` deletes every `memory_id` recorded for `doc_id` via `Memory.delete(mid)` -> active `Memory.search()` passes `0/7`.
   - `UPDATE` calls default `Memory.add(v2_text, user_id=..., infer=True)` (relying on Mem0's v3
@@ -16,21 +18,7 @@ and local Qdrant:
     `Memory.add(v2_text, user_id=..., infer=True)` -> `0/7` DELETE leaks, `0/3` UPDATE leaks
     in active `Memory.search()`.
 
-Prerequisites (100% local, zero cloud API calls):
-    pip install "mem0ai==2.2.1" "qdrant-client==1.20.0" "ollama==0.6.5"
-    OLLAMA_HOST=127.0.0.1:11434 ollama serve &
-    OLLAMA_HOST=127.0.0.1:11434 ollama pull qwen2.5:7b
-    OLLAMA_HOST=127.0.0.1:11434 ollama pull all-minilm
-
-Usage:
-    MEM0_TELEMETRY=false erasure-audit run \
-      --target python:./examples/mem0_audit.py:Mem0DefaultAdditiveTarget \
-      --controls sampled --json runs/mem0_before.json --fail-on-leak
-    MEM0_TELEMETRY=false erasure-audit run \
-      --target python:./examples/mem0_audit.py:Mem0DeleteBeforeAddTarget \
-      --controls sampled --json runs/mem0_after.json --fail-on-leak
-    erasure-audit diff runs/mem0_before.json runs/mem0_after.json \
-      --out runs/mem0_diff.md --fail-on-regression
+See examples/README.md for setup, commands and expected results.
 """
 
 from __future__ import annotations

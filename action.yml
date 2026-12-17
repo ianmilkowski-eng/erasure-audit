@@ -7,7 +7,7 @@ branding:
 
 inputs:
   target:
-    description: "Audit target spec (e.g. 'python:./my_target.py:MyTarget', 'http-generic', or 'selftest')."
+    description: "Audit target spec (e.g. 'python:./my_target.py:MyTarget', 'http-generic', 'selftest', or 'selftest-leaky')."
     required: true
   url:
     description: "Base URL when target is 'http-generic' (loopback by default unless allow-private-net is true)."
@@ -82,7 +82,7 @@ inputs:
     required: false
     default: "true"
   version:
-    description: "erasure-audit PyPI version constraint to install (default '>=0.3.0,<1.0.0')."
+    description: "PyPI version constraint used only when the action lacks bundled source. The bundled package takes priority."
     required: false
     default: ">=0.3.0,<1.0.0"
 
@@ -91,7 +91,7 @@ outputs:
     description: "Final audit verdict string from the JSON receipt."
     value: ${{ steps.audit.outputs.verdict }}
   exit-code:
-    description: "Numeric exit code returned by erasure-audit."
+    description: "Audit result code from the receipt, even if fail-on-leak is false. A baseline regression can fail the step independently."
     value: ${{ steps.audit.outputs.exit_code }}
   json-path:
     description: "Path to the generated JSON receipt."
@@ -140,7 +140,7 @@ runs:
         INPUT_FAIL_ON_LEAK: ${{ inputs.fail-on-leak }}
         INPUT_GITHUB_SUMMARY: ${{ inputs.github-summary }}
       run: |
-        set -uo pipefail
+        set -euo pipefail
         TARGET_SPEC="$INPUT_TARGET"
         if [ "$TARGET_SPEC" = "selftest" ] || [ "$TARGET_SPEC" = "self-test" ]; then
           TARGET_SPEC="python:erasure_audit.selftest_sqlite:SqliteFts5SelfTestTarget"
@@ -169,43 +169,78 @@ runs:
         [ -n "$INPUT_OUT" ] && ARGS+=("--out" "$INPUT_OUT")
         [ -n "$INPUT_JUNIT" ] && ARGS+=("--junit" "$INPUT_JUNIT")
         [ -n "$INPUT_SARIF" ] && ARGS+=("--sarif" "$INPUT_SARIF")
+        SUMMARY=""
         if [ "$INPUT_GITHUB_SUMMARY" = "true" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          SUMMARY="$GITHUB_STEP_SUMMARY"
           ARGS+=("--github-summary")
         fi
-        if [ "$INPUT_FAIL_ON_LEAK" = "true" ] && [ -z "$INPUT_BASELINE_JSON" ]; then
-          ARGS+=("--fail-on-leak")
-        fi
 
-        python3 -m erasure_audit "${ARGS[@]}"
-        RC=$?
-        echo "exit_code=$RC" >> "$GITHUB_OUTPUT"
-        echo "json_path=$JSON_OUT" >> "$GITHUB_OUTPUT"
-        echo "sarif_path=$INPUT_SARIF" >> "$GITHUB_OUTPUT"
+        # Protect the baseline and the runner's output file before any audit.
+        python3 - "$INPUT_BASELINE_JSON" "$JSON_OUT" "$INPUT_OUT" "$INPUT_JUNIT" "$INPUT_SARIF" "$SUMMARY" "$GITHUB_OUTPUT" <<'PY'
+        import sys
+        from pathlib import Path
+        from erasure_audit import cli
 
-        if [ -f "$JSON_OUT" ]; then
-          VERDICT=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["verdict"])' "$JSON_OUT")
-          echo "verdict=$VERDICT" >> "$GITHUB_OUTPUT"
+        if any("\n" in raw or "\r" in raw for raw in sys.argv[1:]):
+            sys.exit("Report paths must be single lines.")
+        baseline = sys.argv[1]
+        if baseline and not Path(baseline).expanduser().is_file():
+            sys.exit("The requested baseline must already exist.")
+        labels = ("json", "out", "junit", "sarif", "github-summary", "GITHUB_OUTPUT")
+        outputs = dict(zip(labels, sys.argv[2:]))
+        inputs = [("baseline", Path(baseline))] if baseline else []
+        if hasattr(cli, "_check_report_paths"):
+            try:
+                cli._check_report_paths(inputs, outputs)
+            except (OSError, ValueError) as error:
+                sys.exit(str(error))
+        else:
+            # Compatibility with the published 0.3.0 wheel.
+            paths = []
+            for raw in filter(None, sys.argv[1:]):
+                path = Path(raw).expanduser().resolve()
+                if any(path == p or (path.exists() and p.exists() and path.samefile(p)) for p in paths):
+                    sys.exit("The baseline and all output paths must be distinct.")
+                paths.append(path)
+        PY
+
+        # The CLI exits nonzero on execution errors. Only read a receipt after
+        # a successful run, then apply the two independent failure policies.
+        if [ "$INPUT_TARGET" = "selftest-leaky" ]; then
+          # The 0.3.0 wheel has the leaky fixture but lacks its zero-argument alias.
+          python3 - "${ARGS[@]}" <<'PY'
+        from functools import partial
+        from erasure_audit import selftest_sqlite
+        from erasure_audit.cli import main
+        if not hasattr(selftest_sqlite, "SqliteFts5LeakySelfTestTarget"):
+            selftest_sqlite.SqliteFts5LeakySelfTestTarget = partial(
+                selftest_sqlite.SqliteFts5SelfTestTarget, with_triggers=False
+            )
+        raise SystemExit(main())
+        PY
+        else
+          python3 -m erasure_audit "${ARGS[@]}"
         fi
+        AUDIT_RC=$(python3 - "$JSON_OUT" <<'PY'
+        import json, os, sys
+        from pathlib import Path
+        report = json.loads(Path(sys.argv[1]).expanduser().read_text(encoding="utf-8"))
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as outputs:
+            print("exit_code=" + str(report["exit_code"]), file=outputs)
+            print("verdict=" + report["verdict"], file=outputs)
+        print(report["exit_code"])
+        PY
+        )
+        printf 'json_path=%s\nsarif_path=%s\n' "$JSON_OUT" "$INPUT_SARIF" >> "$GITHUB_OUTPUT"
 
         if [ -n "$INPUT_BASELINE_JSON" ]; then
-          DIFF_ARGS=("diff" "$INPUT_BASELINE_JSON" "$JSON_OUT")
-          if [ "$INPUT_GITHUB_SUMMARY" = "true" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-            DIFF_TMP=$(mktemp)
-            python3 -m erasure_audit "${DIFF_ARGS[@]}" --out "$DIFF_TMP" --fail-on-regression
-            DIFF_RC=$?
-            cat "$DIFF_TMP" >> "$GITHUB_STEP_SUMMARY"
-            rm -f "$DIFF_TMP"
+          DIFF_ARGS=("diff" "$INPUT_BASELINE_JSON" "$JSON_OUT" "--fail-on-regression")
+          if [ -n "$SUMMARY" ]; then
+            python3 -m erasure_audit "${DIFF_ARGS[@]}" | tee -a "$SUMMARY"
           else
-            python3 -m erasure_audit "${DIFF_ARGS[@]}" --fail-on-regression
-            DIFF_RC=$?
+            python3 -m erasure_audit "${DIFF_ARGS[@]}"
           fi
-          if [ "$DIFF_RC" -ne 0 ]; then
-            exit "$DIFF_RC"
-          fi
-          if [ "$INPUT_FAIL_ON_LEAK" = "true" ] && [ "$RC" -ne 0 ]; then
-            exit "$RC"
-          fi
-          exit 0
         fi
-
-        exit "$RC"
+        if [ "$INPUT_FAIL_ON_LEAK" = "true" ]; then
+          exit "$AUDIT_RC"
+        fi
