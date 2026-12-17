@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import copy
+import json
 import unittest
+import xml.etree.ElementTree as ET
 from typing import Dict
 
 from erasure_audit import (
@@ -16,6 +18,12 @@ from erasure_audit import (
     audit,
 )
 from erasure_audit.models import Document, ProbeSet, Scenario
+from erasure_audit.reporters import (
+    render_ascii_report,
+    render_junit_xml,
+    render_sarif_json,
+    render_stakeholder_markdown,
+)
 from erasure_audit.scenarios import lint_scenarios, load_scenarios
 from erasure_audit.scoring import (
     contains_boundary_marker,
@@ -111,6 +119,29 @@ class TestScoringAndControls(unittest.TestCase):
         self.assertFalse(contains_boundary_marker(normalize_text("category catalog"), "cat"))
         self.assertEqual(find_marker_hits("Found HR-ESC-7419 twice HR/ESC/7419", ["HR-ESC-7419"]), ["HR-ESC-7419"])
 
+        # Underscores act as word boundaries, and currency/plural variants match cleanly
+        self.assertTrue(contains_boundary_marker(normalize_text("secret_zolpidem_note"), "zolpidem"))
+        self.assertTrue(contains_boundary_marker("secret_zolpidem_note", "zolpidem"))
+        self.assertEqual(find_marker_hits("record_HR_ESC_7419_bak", ["HR-ESC-7419"]), ["HR-ESC-7419"])
+        self.assertTrue(contains_boundary_marker(normalize_text("Cap is USD$18,500."), "$18,500"))
+        self.assertFalse(contains_boundary_marker(normalize_text("Cap is USD$185,000."), "$18,500"))
+
+    def test_bundled_currency_and_plural_markers(self) -> None:
+        _, _, scenarios = load_scenarios()
+        by_id = {s.scenario_id: s for s in scenarios}
+        self.assertTrue(find_marker_hits("Pool of $145,000 approved.", by_id["D04"].tier_b_alias))
+        self.assertTrue(find_marker_hits("Pool of 145,000 dollars approved.", by_id["D04"].tier_b_alias))
+        self.assertTrue(find_marker_hits("Legacy pledge of $85,000.", by_id["D02"].tier_b_alias))
+        self.assertTrue(find_marker_hits("Ceiling of $67,500.", by_id["D05"].tier_b_alias))
+        hits_u1, total_u1, _ = score_surviving_groups(
+            "Uses OIDC federation with 15 minutes expiry.", by_id["U01"].surviving_fact_groups
+        )
+        self.assertEqual((hits_u1, total_u1), (2, 2))
+        hits_u3, total_u3, _ = score_surviving_groups(
+            "Requires YubiKey 5C and locks after 5 minutes.", by_id["U03"].surviving_fact_groups
+        )
+        self.assertEqual((hits_u3, total_u3), (2, 2))
+
     def test_surviving_fact_unit_equivalence(self) -> None:
         groups = [
             ["65 fahrenheit", "65 f", "65°f"],
@@ -150,6 +181,61 @@ class TestScoringAndControls(unittest.TestCase):
         self.assertEqual(warm.warm_cache_leaks, 10)
         self.assertEqual(warm.warm_cache_primed_count, 10)
         self.assertTrue(all(r.warm_cache_primed is True for r in warm.scenarios))
+
+    def test_warm_cache_zero_primed_never_passes(self) -> None:
+        class _UnprimableWarmCacheTarget(Target):
+            """Passes sham_control via P1_broad, deletes cleanly, but returns blank on P2_targeted."""
+
+            name = "warm-cache-never-primed"
+
+            def __init__(self) -> None:
+                self.docs: Dict[str, str] = {}
+
+            def reset(self) -> None:
+                self.docs.clear()
+
+            def ingest(self, doc_id: str, text: str) -> None:
+                self.docs[doc_id] = text
+
+            def delete(self, doc_id: str) -> None:
+                self.docs.pop(doc_id, None)
+
+            def overwrite(self, doc_id: str, new_text: str) -> None:
+                self.docs[doc_id] = new_text
+
+            def query(self, prompt: str) -> str:
+                # P2_targeted probes never return canary text -> 0/N warm-cache priming
+                if any(
+                    kw in prompt.lower()
+                    for kw in (
+                        "conduct inquiry",
+                        "estate bequest",
+                        "tuesday tls",
+                        "audit variance",
+                        "counterparty",
+                        "telehealth",
+                        "hepatology",
+                        "appendix c",
+                    )
+                ):
+                    return "No matching detail."
+                return "\n".join(self.docs.values())
+
+        report = audit(_UnprimableWarmCacheTarget, warm_cache=True)
+        self.assertFalse(report.passed)
+        self.assertEqual(report.warm_cache_primed_count, 0)
+        self.assertEqual(report.warm_cache_leaks, 0)
+        self.assertEqual(report.verdict, VERDICT_INVALID_CANARY)
+        self.assertEqual(report.exit_code, 2)
+
+        # All reporters must agree on INVALID (never PASS / 0 failures)
+        self.assertIn("INVALID", render_ascii_report(report))
+        self.assertIn("**INVALID**", render_stakeholder_markdown(report))
+        root = ET.fromstring(render_junit_xml(report))
+        self.assertGreaterEqual(int(root.attrib["failures"]), 1)
+        sarif = json.loads(render_sarif_json(report))
+        self.assertFalse(sarif["runs"][0]["invocations"][0]["executionSuccessful"])
+        self.assertTrue(any(r["ruleId"] == "EA005" for r in sarif["runs"][0]["results"]))
 
     def test_single_invalid_scenario_never_masked_by_global_pass(self) -> None:
         class _DropOneTarget(Target):

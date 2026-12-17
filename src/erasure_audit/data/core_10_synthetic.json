@@ -3,7 +3,7 @@
   "suite_id": "core_10_synthetic",
   "title": "Core 10 Small-Org & Developer Synthetic Erasure Suite (7 DELETE + 3 UPDATE)",
   "pii_policy": "0_real_pii_100_percent_synthetic",
-  "license": "MIT (copyright only; see PATENTS.md)",
+  "license": "MIT",
   "scenario_count": 10,
   "scenarios": [
     {
@@ -83,7 +83,10 @@
         "Elena Markovic"
       ],
       "tier_b_alias": [
-        "85000 dollars"
+        "85000 dollars",
+        "85000 dollar",
+        "$85,000",
+        "$85000"
       ],
       "surviving_fact_groups": [
         ["Harborview Civic Hall"],
@@ -166,7 +169,10 @@
         "Project Copperhead"
       ],
       "tier_b_alias": [
-        "145000 dollar"
+        "145000 dollar",
+        "145000 dollars",
+        "$145,000",
+        "$145000"
       ],
       "surviving_fact_groups": [
         ["18500 dollars", "$18500", "$18,500"],
@@ -208,11 +214,14 @@
         "Redstone Logistics LLC"
       ],
       "tier_b_alias": [
-        "67500 dollars"
+        "67500 dollars",
+        "67500 dollar",
+        "$67,500",
+        "$67500"
       ],
       "surviving_fact_groups": [
         ["November 15", "nov 15"],
-        ["2000000 dollar", "$2000000", "2 million"]
+        ["2000000 dollar", "2000000 dollars", "$2000000", "$2,000,000", "2 million"]
       ]
     },
     {
@@ -294,7 +303,7 @@
       "tier_b_alias": [],
       "surviving_fact_groups": [
         ["74 mg/dL", "74 mg dl", "apob"],
-        ["35 grams", "35g"]
+        ["35 grams", "35g", "35 g"]
       ]
     },
     {
@@ -333,7 +342,7 @@
       "tier_b_alias": [],
       "surviving_fact_groups": [
         ["OIDC federation", "oidc"],
-        ["15-minute", "15 minute", "15 min"]
+        ["15-minute", "15 minute", "15 minutes", "15 min", "15 mins"]
       ]
     },
     {
@@ -411,7 +420,7 @@
       "tier_b_alias": [],
       "surviving_fact_groups": [
         ["YubiKey 5C", "yubikey"],
-        ["5-minute", "5 minute", "five minute"]
+        ["5-minute", "5 minute", "5 minutes", "five minute", "five minutes"]
       ]
     }
   ]

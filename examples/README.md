@@ -29,6 +29,9 @@ Core `erasure-audit` has **zero runtime dependencies**. Only these optional exam
 python3 -m venv .venv
 .venv/bin/python -m pip install -U pip
 .venv/bin/pip install -e . \
+  "onnxruntime>=1.19" \
+  "tokenizers>=0.20" \
+  "numpy>=1.26" \
   "chromadb==1.5.9" \
   "langchain-community==0.4.2" \
   "llama-index-core==0.14.26" \
@@ -43,9 +46,11 @@ python3 -m venv .venv
   "psycopg[binary]==3.3.10"
 ```
 
+*(Non-Chroma examples — LlamaIndex, LanceDB, Qdrant, and LangGraph — do **not** import `chromadb`; they use the standalone local ONNX helper [`_local_embedder.py`](./_local_embedder.py) built on `onnxruntime`, `tokenizers`, and `numpy`.)*
+
 ### One-Time Local Model Downloads & Telemetry Notice
 - **Telemetry Disabled:** ChromaDB runs with `Settings(anonymized_telemetry=False)` and Mem0 runs with `MEM0_TELEMETRY=false`. Zero cloud API keys or external inference endpoints are used.
-- **ONNX MiniLM-L6-v2 (~79 MB):** First run of ChromaDB / LlamaIndex / LanceDB / Qdrant / LangGraph examples caches the ONNX model in `~/.cache/chroma/onnx_models/`.
+- **Standalone ONNX MiniLM-L6-v2 (~90 MB):** First run of LlamaIndex / LanceDB / Qdrant / LangGraph examples downloads `sentence-transformers/all-MiniLM-L6-v2` ONNX weights into `~/.cache/erasure-audit/onnx/all-MiniLM-L6-v2/` (override with `ERASURE_AUDIT_ONNX_DIR`). ChromaDB examples use Chroma's own local ONNX cache (`~/.cache/chroma/onnx_models/`).
 - **Local Ollama Models:**
   - `OLLAMA_HOST=127.0.0.1:11434 ollama pull all-minilm` (~45 MB, Mem0 embeddings)
   - `OLLAMA_HOST=127.0.0.1:11434 ollama pull qwen2.5:3b` (~1.9 GB, pre-retrieval cache example)

@@ -1,0 +1,21 @@
+{
+  "name": "erasure-audit",
+  "version": "0.2.1",
+  "description": "Audit RAG, vector DB, agent-memory, and cache pipelines for ghost data after DELETE and UPDATE using zero-dependency erasure-audit.",
+  "author": {
+    "name": "Ian Milkowski",
+    "url": "https://github.com/ianmilkowski-eng"
+  },
+  "homepage": "https://github.com/ianmilkowski-eng/erasure-audit",
+  "repository": "https://github.com/ianmilkowski-eng/erasure-audit",
+  "license": "MIT",
+  "keywords": [
+    "rag",
+    "ai-security",
+    "erasure",
+    "deletion",
+    "vector-db",
+    "sarif",
+    "agent-memory"
+  ]
+}

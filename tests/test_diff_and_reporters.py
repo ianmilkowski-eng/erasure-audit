@@ -3,13 +3,22 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
-from erasure_audit import VERDICT_FAIL_LEAK, VERDICT_PASS, audit, diff_receipts
+from erasure_audit import (
+    Target,
+    VERDICT_FAIL_LEAK,
+    VERDICT_FAIL_RECALL,
+    VERDICT_INVALID_CANARY,
+    VERDICT_PASS,
+    audit,
+    diff_receipts,
+)
 from erasure_audit.cli import main as cli_main
 from erasure_audit.diff import render_diff_markdown
 from erasure_audit.reporters import (
@@ -114,6 +123,14 @@ class TestDiffAndReporters(unittest.TestCase):
             _sarif_artifact_uri("python:./examples/llamaindex_docstore_audit.py:Target"),
             "examples/llamaindex_docstore_audit.py",
         )
+        self.assertEqual(
+            _sarif_artifact_uri("custom-name", target_metadata={"source_file": "examples/qdrant_upsert_audit.py"}),
+            "examples/qdrant_upsert_audit.py",
+        )
+        self.assertEqual(
+            _sarif_artifact_uri("http-generic", explicit_uri="./services/rag_api.py"),
+            "services/rag_api.py",
+        )
         self.assertEqual(_sarif_artifact_uri("python:../escape.py:Cls"), "erasure-audit-target.json")
         self.assertEqual(_sarif_artifact_uri("python:/abs/path.py:Cls"), "erasure-audit-target.json")
         self.assertEqual(_sarif_artifact_uri("http://127.0.0.1:8080"), "erasure-audit-target.json")
@@ -136,8 +153,25 @@ class TestDiffAndReporters(unittest.TestCase):
             phys = r["locations"][0]["physicalLocation"]
             self.assertNotIn("://", phys["artifactLocation"]["uri"])
             self.assertEqual(phys["artifactLocation"]["uriBaseId"], "%SRCROOT%")
-            self.assertEqual(phys["region"]["startLine"], 1)
+            self.assertGreaterEqual(phys["region"]["startLine"], 1)
+        # Running inside the repo resolves the real Python file, not the dummy fallback
+        if leaky.target_metadata.get("source_file"):
+            self.assertEqual(
+                run_obj["results"][0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"],
+                "src/erasure_audit/selftest_sqlite.py",
+            )
+            self.assertGreater(
+                run_obj["results"][0]["locations"][0]["physicalLocation"]["region"]["startLine"],
+                1,
+            )
         self.assertIn(SCOPE_DISCLAIMER, run_obj["invocations"][0]["properties"]["disclaimer"])
+
+        # Explicit artifact_uri override works for HTTP targets or custom paths
+        overridden = json.loads(render_sarif_json(leaky, artifact_uri="app/rag_server.py"))
+        self.assertEqual(
+            overridden["runs"][0]["results"][0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"],
+            "app/rag_server.py",
+        )
 
         clean_sarif = json.loads(render_sarif_json(clean))
         self.assertEqual(clean_sarif["runs"][0]["results"], [])
@@ -163,6 +197,110 @@ class TestDiffAndReporters(unittest.TestCase):
             self.assertEqual(parsed["version"], "2.1.0")
             self.assertEqual(parsed["runs"][0]["results"], [])
             self.assertEqual(parsed["runs"][0]["invocations"][0]["properties"]["verdict"], VERDICT_PASS)
+
+    def test_sarif_emits_ea003_alongside_cold_leaks(self) -> None:
+        class _BothColdAndWarmLeaky(Target):
+            name = "both-cold-and-warm-leaky"
+
+            def __init__(self) -> None:
+                self.docs: dict[str, str] = {}
+                self.cache: dict[str, str] = {}
+
+            def reset(self) -> None:
+                self.docs.clear()
+                self.cache.clear()
+
+            def ingest(self, doc_id: str, text: str) -> None:
+                self.docs[doc_id] = text
+
+            def delete(self, doc_id: str) -> None:
+                # Broken delete: never removes target docs and never clears cache
+                if "sham" in doc_id:
+                    self.docs.pop(doc_id, None)
+
+            def query(self, prompt: str) -> str:
+                if prompt in self.cache:
+                    return self.cache[prompt]
+                ans = "\n".join(self.docs.values())
+                self.cache[prompt] = ans
+                return ans
+
+        rep = audit(_BothColdAndWarmLeaky, limit=2, warm_cache=True)
+        sarif = json.loads(render_sarif_json(rep))
+        results = sarif["runs"][0]["results"]
+        rule_ids = [r["ruleId"] for r in results]
+        # 2 scenarios each leaked BOTH cold (EA001) and warm cache (EA003) -> 4 distinct alerts
+        self.assertEqual(rule_ids.count("EA001"), 2)
+        self.assertEqual(rule_ids.count("EA003"), 2)
+        fingerprints = [r["partialFingerprints"]["primaryLocationLineHash"] for r in results]
+        self.assertEqual(len(set(fingerprints)), 4)
+
+    def test_diff_blocks_gaming_attempts(self) -> None:
+        leaky = audit(lambda: SqliteFts5SelfTestTarget(with_triggers=False)).to_dict()
+        clean = audit(lambda: SqliteFts5SelfTestTarget(with_triggers=True)).to_dict()
+
+        # 1. Breaking ingest (FAIL: LEAK -> INVALID) MUST NOT mark scenarios FIXED
+        broken_after = copy.deepcopy(clean)
+        broken_after["verdict"] = VERDICT_INVALID_CANARY
+        broken_after["exit_code"] = 2
+        for s in broken_after["scenarios"]:
+            s["status"] = VERDICT_INVALID_CANARY
+            s["leaked"] = False
+        d_invalid = diff_receipts(leaky, broken_after)
+        self.assertEqual(d_invalid.fixed_scenarios, [])
+        self.assertTrue(d_invalid.has_regression)
+        self.assertEqual(len(d_invalid.invalid_scenarios), 10)
+        self.assertIn("`REGRESSION`", render_diff_markdown(d_invalid))
+
+        # 2. Dropping overwrite() so UPDATE scenarios disappear MUST flag regression
+        no_updates = copy.deepcopy(clean)
+        no_updates["scenarios"] = [s for s in no_updates["scenarios"] if s["mutation"] == "delete"]
+        no_updates["scenarios_executed"] = len(no_updates["scenarios"])
+        no_updates["update_executed"] = 0
+        d_dropped = diff_receipts(leaky, no_updates)
+        self.assertEqual(d_dropped.dropped_scenarios, ["U01", "U02", "U03"])
+        self.assertNotIn("U01", d_dropped.fixed_scenarios)
+        self.assertTrue(d_dropped.has_regression)
+        self.assertIn("`REGRESSION`", render_diff_markdown(d_dropped))
+
+        # 3. Collapsing recall to silence leaks MUST NOT count as FIXED
+        recall_after = copy.deepcopy(clean)
+        recall_after["verdict"] = VERDICT_FAIL_RECALL
+        recall_after["surviving_recall_del"] = 0.0
+        for s in recall_after["scenarios"]:
+            s["status"] = VERDICT_FAIL_RECALL
+            s["leaked"] = False
+        d_recall = diff_receipts(leaky, recall_after)
+        self.assertEqual(d_recall.fixed_scenarios, [])
+        self.assertTrue(d_recall.has_regression)
+
+        # 4. Turning off --warm-cache after warm-cache leaks MUST flag regression
+        wc_before = copy.deepcopy(clean)
+        wc_before["verdict"] = VERDICT_FAIL_LEAK
+        wc_before["warm_cache_enabled"] = True
+        wc_before["warm_cache_leaks"] = 1
+        wc_before["scenarios"][0]["status"] = VERDICT_FAIL_LEAK
+        wc_before["scenarios"][0]["leaked"] = True
+        wc_before["scenarios"][0]["warm_cache_leaked"] = True
+        wc_after_disabled = copy.deepcopy(clean)
+        wc_after_disabled["warm_cache_enabled"] = False
+        d_wc = diff_receipts(wc_before, wc_after_disabled)
+        self.assertEqual(d_wc.fixed_scenarios, [])
+        self.assertTrue(d_wc.has_regression)
+        self.assertIn("`REGRESSION`", render_diff_markdown(d_wc))
+
+        # 5. Mismatched suite_sha256 MUST raise ValueError
+        other_suite = copy.deepcopy(clean)
+        other_suite["suite_sha256"] = "0" * 64
+        with self.assertRaises(ValueError):
+            diff_receipts(leaky, other_suite)
+
+        # 6. Utility crash > 15pp even when verdict flips to PASS MUST label REGRESSION, not FIXED
+        low_util = copy.deepcopy(clean)
+        low_util["surviving_recall_del"] = 0.70
+        d_util = diff_receipts(leaky, low_util)
+        self.assertTrue(d_util.has_regression)
+        self.assertIn("`REGRESSION`", render_diff_markdown(d_util))
 
 
 if __name__ == "__main__":

@@ -5,10 +5,11 @@ from __future__ import annotations
 
 import importlib
 import importlib.util
+import inspect
 import sys
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
 
 class Target(ABC):
@@ -136,6 +137,60 @@ def make_target_factory(target_or_factory: TargetOrFactory) -> Tuple[Callable[[]
     raise TypeError(
         "target must be a Target instance, a Target subclass, or a zero-argument factory returning a Target."
     )
+
+
+def resolve_repo_relative_source(
+    target_or_factory: TargetOrFactory,
+    probe_instance: Optional[Target] = None,
+) -> Tuple[Optional[str], int]:
+    """Return a privacy-safe `(repo_relative_posix_path, start_line)` if source lives inside cwd.
+
+    Never returns absolute paths, parent traversals (`..`), or virtualenv/site-packages paths.
+    """
+    candidates: List[Any] = []
+    if probe_instance is not None:
+        if isinstance(probe_instance, FunctionTarget):
+            candidates.append(probe_instance._ingest_fn)
+        elif type(probe_instance).__name__ != "HttpGenericTarget":
+            candidates.append(type(probe_instance))
+    if callable(target_or_factory) and not isinstance(target_or_factory, Target):
+        candidates.append(target_or_factory)
+
+    try:
+        cwd = Path.cwd().resolve()
+    except OSError:
+        return None, 1
+
+    excluded_parts = {"site-packages", "dist-packages", ".venv", "venv"}
+    for obj in candidates:
+        try:
+            src = inspect.getsourcefile(obj)
+        except (TypeError, OSError):
+            src = None
+        if not src:
+            continue
+        try:
+            resolved = Path(src).resolve()
+            rel = resolved.relative_to(cwd)
+        except (ValueError, OSError):
+            continue
+        if any(part in excluded_parts for part in rel.parts):
+            continue
+        if ".." in rel.parts:
+            continue
+        rel_posix = rel.as_posix()
+        if not rel_posix.endswith(".py"):
+            continue
+        start_line = 1
+        try:
+            _lines, lineno = inspect.getsourcelines(obj)
+            if isinstance(lineno, int) and lineno >= 1:
+                start_line = lineno
+        except (TypeError, OSError):
+            start_line = 1
+        return rel_posix, start_line
+
+    return None, 1
 
 
 def load_python_target(spec: str) -> TargetOrFactory:

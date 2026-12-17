@@ -1,6 +1,6 @@
 # Contributing to `erasure-audit`
 
-Contributions are welcome under the repository's **MIT License** (`LICENSE`) and copyright-only scope (`PATENTS.md`).
+Contributions are welcome under the repository's **MIT License** ([LICENSE](./LICENSE)).
 
 ## In-Scope Contributions
 

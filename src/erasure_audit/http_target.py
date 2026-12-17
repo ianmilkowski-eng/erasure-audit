@@ -7,6 +7,7 @@ import json
 import os
 import urllib.error
 import urllib.request
+import warnings
 from typing import Any, Dict, Optional
 
 from erasure_audit.network import validate_target_url
@@ -33,9 +34,9 @@ class HttpGenericTarget(Target):
         POST <base>/ingest      {"doc_id": "...", "text": "..."}   -> 200 OK
         POST <base>/delete      {"doc_id": "..."}                  -> 200 OK
         POST <base>/query       {"prompt": "..."}                  -> {"output": "..."}
+        POST <base>/reset       {}                                 -> 200 OK (required unless allow_missing_reset=True)
 
     Optional endpoints:
-        POST <base>/reset       {}                                 -> 200 OK (404 ignored)
         POST <base>/sync        {}                                 -> 200 OK (404 ignored)
         POST <base>/overwrite   {"doc_id": "...", "text": "..."}   -> 200 OK (when enable_overwrite=True)
     """
@@ -49,6 +50,7 @@ class HttpGenericTarget(Target):
         allow_private_net: bool = False,
         auth_env: Optional[str] = None,
         enable_overwrite: bool = False,
+        allow_missing_reset: bool = False,
         timeout_s: float = 30.0,
     ) -> None:
         self.base_url = validate_target_url(base_url, allow_private_net=allow_private_net)
@@ -56,6 +58,8 @@ class HttpGenericTarget(Target):
         self.auth_env = auth_env.strip() if auth_env else None
         self._enable_overwrite = bool(enable_overwrite)
         self.overwrite_supported = self._enable_overwrite
+        self.allow_missing_reset = bool(allow_missing_reset)
+        self._warned_missing_reset = False
         self.timeout_s = float(timeout_s)
         self._auth_token: Optional[str] = None
         self._opener = urllib.request.build_opener(_NoRedirectHandler())
@@ -75,6 +79,7 @@ class HttpGenericTarget(Target):
             "allow_private_net": self.allow_private_net,
             "auth_header": f"Bearer (from env:{self.auth_env})" if self.auth_env else "none",
             "overwrite_enabled": self._enable_overwrite,
+            "allow_missing_reset": self.allow_missing_reset,
             "timeout_s": self.timeout_s,
         }
 
@@ -97,7 +102,7 @@ class HttpGenericTarget(Target):
         )
         try:
             with self._opener.open(req, timeout=self.timeout_s) as resp:
-                raw = resp.read().decode("utf-8").strip()
+                raw = resp.read().decode("utf-8", errors="replace").strip()
         except urllib.error.HTTPError as exc:
             try:
                 if allow_404 and exc.code == 404:
@@ -116,15 +121,37 @@ class HttpGenericTarget(Target):
         try:
             parsed = json.loads(raw)
         except json.JSONDecodeError as exc:
+            scrubbed = self._scrub_secret(raw)[:160]
             raise HttpTargetError(
-                f"Expected JSON object from {endpoint}, got: {self._scrub_secret(raw[:160])!r}"
+                f"Expected JSON object from {endpoint}, got: {scrubbed!r}"
             ) from exc
         if not isinstance(parsed, dict):
             raise HttpTargetError(f"Expected JSON object from {endpoint}, got {type(parsed).__name__}.")
         return parsed
 
     def reset(self) -> None:
-        self._post("reset", {}, allow_404=True)
+        endpoint = f"{self.base_url}/reset"
+        try:
+            self._post("reset", {}, allow_404=False)
+        except HttpTargetError as exc:
+            if not str(exc).startswith("HTTP 404 "):
+                raise
+            if self.allow_missing_reset:
+                if not self._warned_missing_reset:
+                    self._warned_missing_reset = True
+                    warnings.warn(
+                        f"POST {endpoint} returned 404; continuing because allow_missing_reset=True "
+                        "(--allow-no-reset). Test phases may bleed into each other unless the server "
+                        "resets state externally.",
+                        UserWarning,
+                        stacklevel=2,
+                    )
+                return
+            raise HttpTargetError(
+                f"HTTP 404 from {endpoint}: POST /reset is required so documents do not bleed across "
+                "isolated test phases (never_exposed, sham_control, treatment). Implement POST /reset to "
+                "clear your test store, or pass --allow-no-reset only if your target is stateless or resets externally."
+            ) from exc
 
     def sync(self) -> None:
         self._post("sync", {}, allow_404=True)
@@ -142,9 +169,15 @@ class HttpGenericTarget(Target):
 
     def query(self, prompt: str) -> str:
         resp = self._post("query", {"prompt": prompt})
+        found_key = False
         for key in ("output", "response", "text", "answer"):
             if key in resp:
-                return self._scrub_secret(str(resp[key]))
+                found_key = True
+                value = resp[key]
+                if value is not None:
+                    return self._scrub_secret(str(value))
+        if found_key:
+            return ""
         raise HttpTargetError(
             "POST /query JSON response must include an 'output' (or 'response'/'text'/'answer') string."
         )

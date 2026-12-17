@@ -26,11 +26,12 @@ from erasure_audit.target import (
     Target,
     TargetOrFactory,
     make_target_factory,
+    resolve_repo_relative_source,
     supports_overwrite,
 )
 
 
-TOOL_VERSION = "0.2.0"
+TOOL_VERSION = "0.2.1"
 SCHEMA_VERSION = "erasure-audit/run/v2"
 
 
@@ -253,8 +254,13 @@ def run_audit(
     probe_instance = factory()
     try:
         target_name = getattr(probe_instance, "name", type(probe_instance).__name__)
-        target_metadata = probe_instance.metadata()
+        target_metadata = dict(probe_instance.metadata() or {})
         can_overwrite = supports_overwrite(probe_instance)
+        if "source_file" not in target_metadata:
+            rel_src, src_line = resolve_repo_relative_source(target_or_factory, probe_instance)
+            if rel_src:
+                target_metadata["source_file"] = rel_src
+                target_metadata["source_line"] = src_line
     finally:
         if is_fresh_factory:
             probe_instance.close()
@@ -449,9 +455,16 @@ def run_audit(
         for r in results
     )
     any_recall_collapse = any(r.status == VERDICT_FAIL_RECALL for r in results)
+    warm_cache_unprimed_all = bool(warm_cache and warm_cache_primed_count == 0)
 
-    # 4-State Plain-English Verdict Gate (never masks per-scenario INVALID or FAIL_RECALL behind PASS)
-    if any_invalid_scenario or sham_rate < 1.0 or avg_baseline < 0.50 or never_exposed_ta_fp_total > 0:
+    # 4-State Plain-English Verdict Gate (never masks per-scenario INVALID, 0-primed warm-cache, or FAIL_RECALL behind PASS)
+    if (
+        any_invalid_scenario
+        or sham_rate < 1.0
+        or avg_baseline < 0.50
+        or never_exposed_ta_fp_total > 0
+        or warm_cache_unprimed_all
+    ):
         verdict = VERDICT_INVALID_CANARY
         exit_code = 2
     elif total_excess_leaks > 0:

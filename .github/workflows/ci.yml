@@ -39,7 +39,7 @@ jobs:
             [ -f "$f" ] && erasure-audit verify-run "$f"
           done
 
-      - name: Build wheel & sdist and verify LICENSE + PATENTS.md packaging
+      - name: Build wheel & sdist and verify pure MIT LICENSE packaging
         run: |
           python -m build --outdir dist_ci
           python - <<'PY'
@@ -53,13 +53,13 @@ jobs:
           with zipfile.ZipFile(whls[0]) as zf:
               names = zf.namelist()
               assert any(n.endswith("LICENSE") and ".dist-info" in n for n in names), names
-              assert any(n.endswith("PATENTS.md") and ".dist-info" in n for n in names), names
+              assert not any(n.endswith("PATENTS.md") for n in names), names
               assert any(n.endswith("erasure_audit/data/core_10_synthetic.json") for n in names), names
 
           with tarfile.open(sdists[0], "r:gz") as tf:
               names = tf.getnames()
               assert any(n.endswith("/LICENSE") for n in names), names
-              assert any(n.endswith("/PATENTS.md") for n in names), names
+              assert not any(n.endswith("/PATENTS.md") for n in names), names
               assert any(n.endswith("core_10_synthetic.json") for n in names), names
 
           print("Verified wheel & sdist contents:", whls[0].name, sdists[0].name)

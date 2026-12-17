@@ -98,28 +98,13 @@ import tempfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from chromadb.utils.embedding_functions import DefaultEmbeddingFunction
+from _local_embedder import embed_minilm as _embed_minilm
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.store.memory import InMemoryStore
 from langgraph.store.sqlite import SqliteStore
 
 from erasure_audit import Target
 from erasure_audit.scenarios import load_scenarios
-
-
-_SHARED_EF: Optional[DefaultEmbeddingFunction] = None
-
-
-def _get_ef() -> DefaultEmbeddingFunction:
-    global _SHARED_EF
-    if _SHARED_EF is None:
-        _SHARED_EF = DefaultEmbeddingFunction()
-    return _SHARED_EF
-
-
-def _embed_minilm(texts: List[str]) -> List[List[float]]:
-    """Local 384-dim ONNX all-MiniLM-L6-v2 embeddings (zero cloud API calls)."""
-    return [[float(x) for x in vec] for vec in _get_ef()(texts)]
 
 
 def chunk_text(text: str, chunk_size: int = 500) -> List[str]:
@@ -222,7 +207,7 @@ class _BaseLangGraphSqliteChunkTarget(Target):
             "langgraph_checkpoint_sqlite_version": importlib.metadata.version(
                 "langgraph-checkpoint-sqlite"
             ),
-            "embedding_function": "chromadb.DefaultEmbeddingFunction (ONNX MiniLM-L6-v2)",
+            "embedding_function": "LocalMiniLMEmbedder (ONNX all-MiniLM-L6-v2, 384 dims)",
             "chunk_size": self.chunk_size,
             "top_k": self.top_k,
             "delete_before_update": self.delete_before_update,
@@ -689,7 +674,7 @@ def run_upstream_vectors_audit(
     payload: Dict[str, Any] = {
         "suite_id": suite_id,
         "suite_sha256": suite_sha256,
-        "embedder": "chromadb.DefaultEmbeddingFunction (ONNX all-MiniLM-L6-v2, 384 dims)",
+        "embedder": "LocalMiniLMEmbedder (ONNX all-MiniLM-L6-v2, 384 dims)",
         "versions": versions,
         "sqlite_store": _audit_sqlite_store(del_scenarios, upd_scenarios),
         "in_memory_store": _audit_inmemory_store(del_scenarios, upd_scenarios),

@@ -9,9 +9,10 @@ from typing import Iterable, List, Sequence, Tuple
 
 
 _NUM_COMMA_RE = re.compile(r"(?<=\d),(?=\d)")
-_SEP_RE = re.compile(r"[-–—/]+")
+_SEP_RE = re.compile(r"[-–—/_]+")
 _SPACE_RE = re.compile(r"\s+")
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
+_WORD_CHAR_RE = re.compile(r"[^\W_]")
 
 
 def normalize_text(text: str) -> str:
@@ -32,7 +33,9 @@ def contains_boundary_marker(normalized_haystack: str, marker: str) -> bool:
     needle = normalize_text(marker)
     if not needle or not normalized_haystack:
         return False
-    pattern = rf"(?<!\w){re.escape(needle)}(?!\w)"
+    left = r"(?<![^\W_])" if _WORD_CHAR_RE.match(needle[0]) else ""
+    right = r"(?![^\W_])" if _WORD_CHAR_RE.match(needle[-1]) else ""
+    pattern = f"{left}{re.escape(needle)}{right}"
     return re.search(pattern, normalized_haystack) is not None
 
 
@@ -86,7 +89,11 @@ def score_surviving_groups(
 
 
 def make_redacted_snippet(text: str, matched_markers: Sequence[str], max_len: int = 160) -> str:
-    """Extract a short snippet centered on the first leaked marker for reports."""
+    """Extract a short truncated context snippet centered on the first leaked synthetic marker.
+
+    Note: This truncates surrounding text for concise report output; it does not redact
+    or mask arbitrary sensitive strings (use synthetic 0-PII fixtures only).
+    """
     cleaned = _SPACE_RE.sub(" ", (text or "").strip())
     if not cleaned:
         return ""
@@ -108,3 +115,7 @@ def make_redacted_snippet(text: str, matched_markers: Sequence[str], max_len: in
     prefix = "..." if start > 0 else ""
     suffix = "..." if end < len(cleaned) else ""
     return f"{prefix}{cleaned[start:end]}{suffix}"
+
+
+# Clearer alias matching actual behavior (context truncation rather than secret redaction)
+make_context_snippet = make_redacted_snippet

@@ -26,19 +26,13 @@ from typing import Any, Dict, List, Optional
 
 import lancedb
 import pyarrow as pa
-from chromadb.utils.embedding_functions import DefaultEmbeddingFunction
+from _local_embedder import LocalMiniLMEmbedder, get_local_embedder
 
 from erasure_audit import Target
 
 
-_SHARED_EF: Optional[DefaultEmbeddingFunction] = None
-
-
-def _get_ef() -> DefaultEmbeddingFunction:
-    global _SHARED_EF
-    if _SHARED_EF is None:
-        _SHARED_EF = DefaultEmbeddingFunction()
-    return _SHARED_EF
+def _get_ef() -> LocalMiniLMEmbedder:
+    return get_local_embedder()
 
 
 def _chunk_text(text: str, chunk_size: int = 500) -> List[str]:

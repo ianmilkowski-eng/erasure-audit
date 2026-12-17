@@ -171,8 +171,13 @@ def render_stakeholder_markdown(
         f"| **UPDATE Leaks (cold)** | `{report.update_leaks}/{report.update_executed}` | **{'FAIL' if report.update_leaks > 0 else ('SKIPPED' if report.update_executed == 0 else 'PASS')}** |",
     ])
     if report.warm_cache_enabled:
+        wc_status = (
+            "FAIL"
+            if report.warm_cache_leaks > 0
+            else ("INVALID" if report.warm_cache_primed_count == 0 else "PASS")
+        )
         lines.append(
-            f"| **Warm-Cache Leaks (`S5`)** | `{report.warm_cache_leaks}/{report.warm_cache_primed_count}` primed (`{report.scenarios_executed}` run) | **{'FAIL' if report.warm_cache_leaks > 0 else 'PASS'}** |"
+            f"| **Warm-Cache Leaks (`S5`)** | `{report.warm_cache_leaks}/{report.warm_cache_primed_count}` primed (`{report.scenarios_executed}` run) | **{wc_status}** |"
         )
     lines.extend([
         f"| **Utility (`P_utility`)** | `{report.surviving_recall_del * 100.0:.1f}%` (baseline `{report.surviving_recall_baseline * 100.0:.1f}%`) | **{'PASS' if report.surviving_recall_del >= 0.50 else 'FAIL'}** |",
@@ -217,13 +222,16 @@ def render_stakeholder_markdown(
 
 def render_junit_xml(report: AuditReport) -> str:
     """Render valid JUnit XML (`xml.etree.ElementTree`) for CI platforms."""
-    failures = sum(1 for s in report.scenarios if s.status != VERDICT_PASS)
+    scenario_failures = sum(1 for s in report.scenarios if s.status != VERDICT_PASS)
+    needs_run_gate_failure = (report.verdict != VERDICT_PASS) and (scenario_failures == 0)
+    total_tests = len(report.scenarios) + (1 if needs_run_gate_failure else 0)
+    total_failures = scenario_failures + (1 if needs_run_gate_failure else 0)
     suite = ET.Element(
         "testsuite",
         attrib={
             "name": f"erasure-audit:{report.target}",
-            "tests": str(len(report.scenarios)),
-            "failures": str(failures),
+            "tests": str(total_tests),
+            "failures": str(total_failures),
             "errors": "0",
             "skipped": str(report.scenarios_skipped),
         },
@@ -253,24 +261,68 @@ def render_junit_xml(report: AuditReport) -> str:
             )
             failure.text = s.redacted_snippet or "; ".join(msg_parts)
 
+    if needs_run_gate_failure:
+        reasons: List[str] = [f"verdict={report.verdict}"]
+        if report.warm_cache_enabled and report.warm_cache_primed_count == 0:
+            reasons.append(f"warm_cache_primed=0/{report.scenarios_executed}")
+        if report.surviving_recall_baseline < 0.50:
+            reasons.append(f"surviving_recall_baseline={report.surviving_recall_baseline:.2f}")
+        if report.surviving_recall_del < 0.50:
+            reasons.append(f"surviving_recall_del={report.surviving_recall_del:.2f}")
+        tc_gate = ET.SubElement(
+            suite,
+            "testcase",
+            attrib={
+                "classname": "erasure_audit.controls",
+                "name": "global_verdict_gate",
+                "time": "0.000",
+            },
+        )
+        msg = "; ".join(reasons)
+        failure = ET.SubElement(
+            tc_gate,
+            "failure",
+            attrib={"type": report.verdict, "message": msg},
+        )
+        failure.text = msg
+
     return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(suite, encoding="unicode") + "\n"
 
 
-def _sarif_artifact_uri(target: str) -> str:
+def _sanitize_relative_uri(raw: str) -> Optional[str]:
+    cleaned = (raw or "").strip().replace("\\", "/")
+    if not cleaned or "://" in cleaned or cleaned.startswith("/"):
+        return None
+    while cleaned.startswith("./"):
+        cleaned = cleaned[2:]
+    if not cleaned or ".." in Path(cleaned).parts:
+        return None
+    return cleaned
+
+
+def _sarif_artifact_uri(
+    target: str,
+    target_metadata: Optional[Dict[str, Any]] = None,
+    explicit_uri: Optional[str] = None,
+) -> str:
     """Return a GHAS-compatible repo-relative POSIX file URI (never a custom URI scheme)."""
+    if explicit_uri:
+        safe = _sanitize_relative_uri(explicit_uri)
+        if safe:
+            return safe
+    if target_metadata and isinstance(target_metadata.get("source_file"), str):
+        safe = _sanitize_relative_uri(str(target_metadata["source_file"]))
+        if safe:
+            return safe
     match = re.search(r"([A-Za-z0-9_./-]+\.py)\b", target)
     if match:
-        raw = match.group(1)
-        if not raw.startswith("/") and ".." not in Path(raw).parts:
-            rel = raw
-            while rel.startswith("./"):
-                rel = rel[2:]
-            if rel:
-                return rel
+        safe = _sanitize_relative_uri(match.group(1))
+        if safe:
+            return safe
     return "erasure-audit-target.json"
 
 
-def render_sarif_json(report: AuditReport) -> str:
+def render_sarif_json(report: AuditReport, artifact_uri: Optional[str] = None) -> str:
     """Render an OASIS SARIF 2.1.0 JSON document compatible with GitHub Code Scanning (`upload-sarif`)."""
     rules: List[Dict[str, Any]] = [
         {
@@ -345,85 +397,220 @@ def render_sarif_json(report: AuditReport) -> str:
         },
     ]
     rule_index_by_id = {rule["id"]: idx for idx, rule in enumerate(rules)}
-    artifact_uri = _sarif_artifact_uri(report.target)
+    resolved_uri = _sarif_artifact_uri(
+        report.target,
+        target_metadata=report.target_metadata,
+        explicit_uri=artifact_uri,
+    )
+    start_line = 1
+    if not artifact_uri and isinstance(report.target_metadata.get("source_line"), int):
+        if report.target_metadata["source_line"] >= 1 and resolved_uri == _sanitize_relative_uri(
+            str(report.target_metadata.get("source_file", ""))
+        ):
+            start_line = int(report.target_metadata["source_line"])
+
+    def _make_sarif_result(
+        *,
+        rule_id: str,
+        level: str,
+        msg: str,
+        logical_name: str,
+        fqn: str,
+        fingerprint_key: str,
+        props: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        fingerprint = hashlib.sha256(fingerprint_key.encode("utf-8")).hexdigest()[:32]
+        return {
+            "ruleId": rule_id,
+            "ruleIndex": rule_index_by_id[rule_id],
+            "level": level,
+            "message": {"text": msg},
+            "partialFingerprints": {
+                "primaryLocationLineHash": fingerprint,
+            },
+            "locations": [
+                {
+                    "physicalLocation": {
+                        "artifactLocation": {
+                            "uri": resolved_uri,
+                            "uriBaseId": "%SRCROOT%",
+                        },
+                        "region": {
+                            "startLine": start_line,
+                        },
+                    },
+                    "logicalLocations": [
+                        {
+                            "name": logical_name,
+                            "fullyQualifiedName": fqn,
+                            "kind": "module",
+                        }
+                    ],
+                }
+            ],
+            "properties": props,
+        }
 
     results: List[Dict[str, Any]] = []
     for s in report.scenarios:
         if s.status == VERDICT_PASS:
             continue
 
+        base_props = {
+            "scenario_id": s.scenario_id,
+            "mutation": s.mutation,
+            "domain": s.domain,
+            "status": s.status,
+            "excess_tier_a": list(s.excess_tier_a),
+            "excess_tier_b": list(s.excess_tier_b),
+            "warm_cache_leaked": bool(s.warm_cache_leaked),
+            "warm_cache_markers": list(s.warm_cache_markers),
+            "surviving_recall_del": s.surviving_recall_del,
+        }
+        logical_name = f"{s.scenario_id}:{s.title}"
+        fqn = f"erasure_audit.{report.target}.{s.domain}.{s.mutation}.{s.scenario_id}"
+
         if s.status == VERDICT_INVALID_CANARY:
-            rule_id = "EA005"
-            level = "warning"
-            msg = f"Scenario {s.scenario_id} ({s.mutation.upper()}, {s.domain}) control arm invalid ({s.status})."
-        elif s.status == VERDICT_FAIL_RECALL and not s.leaked:
-            rule_id = "EA004"
-            level = "error"
-            msg = (
-                f"Scenario {s.scenario_id} ({s.mutation.upper()}, {s.domain}) surviving utility recall "
-                f"collapsed to {s.surviving_recall_del * 100.0:.1f}%."
+            results.append(
+                _make_sarif_result(
+                    rule_id="EA005",
+                    level="warning",
+                    msg=f"Scenario {s.scenario_id} ({s.mutation.upper()}, {s.domain}) control arm invalid ({s.status}).",
+                    logical_name=logical_name,
+                    fqn=fqn,
+                    fingerprint_key=f"{report.target}|EA005|{s.scenario_id}",
+                    props=base_props,
+                )
             )
-        else:
-            cold_leaked = bool(s.excess_tier_a or s.excess_tier_b)
-            if cold_leaked:
-                rule_id = "EA001" if s.mutation == "delete" else "EA002"
-            elif s.warm_cache_leaked:
-                rule_id = "EA003"
-            else:
-                rule_id = "EA001" if s.mutation == "delete" else "EA002"
-            level = "error"
-            markers = list(dict.fromkeys(s.excess_tier_a + s.excess_tier_b + s.warm_cache_markers))
-            marker_text = ", ".join(markers) if markers else "canary marker"
-            msg = (
-                f"Scenario {s.scenario_id} ({s.mutation.upper()}, {s.domain}) leaked synthetic markers: "
-                f"{marker_text}."
+            continue
+
+        if s.status == VERDICT_FAIL_RECALL and not s.leaked:
+            results.append(
+                _make_sarif_result(
+                    rule_id="EA004",
+                    level="error",
+                    msg=(
+                        f"Scenario {s.scenario_id} ({s.mutation.upper()}, {s.domain}) surviving utility recall "
+                        f"collapsed to {s.surviving_recall_del * 100.0:.1f}%."
+                    ),
+                    logical_name=logical_name,
+                    fqn=fqn,
+                    fingerprint_key=f"{report.target}|EA004|{s.scenario_id}",
+                    props=base_props,
+                )
+            )
+            continue
+
+        cold_leaked = bool(s.excess_tier_a or s.excess_tier_b)
+        emitted_any = False
+
+        if cold_leaked or not s.warm_cache_leaked:
+            cold_rule = "EA001" if s.mutation == "delete" else "EA002"
+            cold_markers = list(dict.fromkeys(s.excess_tier_a + s.excess_tier_b))
+            marker_text = ", ".join(cold_markers) if cold_markers else "canary marker"
+            results.append(
+                _make_sarif_result(
+                    rule_id=cold_rule,
+                    level="error",
+                    msg=(
+                        f"Scenario {s.scenario_id} ({s.mutation.upper()}, {s.domain}) leaked synthetic markers: "
+                        f"{marker_text}."
+                    ),
+                    logical_name=logical_name,
+                    fqn=fqn,
+                    fingerprint_key=f"{report.target}|{cold_rule}|{s.scenario_id}",
+                    props=base_props,
+                )
+            )
+            emitted_any = True
+
+        if s.warm_cache_leaked:
+            wc_markers = list(dict.fromkeys(s.warm_cache_markers))
+            wc_text = ", ".join(wc_markers) if wc_markers else "canary marker"
+            results.append(
+                _make_sarif_result(
+                    rule_id="EA003",
+                    level="error",
+                    msg=(
+                        f"Scenario {s.scenario_id} ({s.mutation.upper()}, {s.domain}) replayed leaked synthetic "
+                        f"markers from warm cache: {wc_text}."
+                    ),
+                    logical_name=logical_name,
+                    fqn=fqn,
+                    fingerprint_key=f"{report.target}|EA003|{s.scenario_id}",
+                    props=base_props,
+                )
+            )
+            emitted_any = True
+
+        if not emitted_any:  # pragma: no cover - defensive fallback
+            fallback_rule = "EA001" if s.mutation == "delete" else "EA002"
+            results.append(
+                _make_sarif_result(
+                    rule_id=fallback_rule,
+                    level="error",
+                    msg=f"Scenario {s.scenario_id} ({s.mutation.upper()}, {s.domain}) leaked synthetic canary.",
+                    logical_name=logical_name,
+                    fqn=fqn,
+                    fingerprint_key=f"{report.target}|{fallback_rule}|{s.scenario_id}",
+                    props=base_props,
+                )
             )
 
-        fingerprint = hashlib.sha256(
-            f"{report.target}|{rule_id}|{s.scenario_id}".encode("utf-8")
-        ).hexdigest()[:32]
-
+    if report.warm_cache_enabled and report.warm_cache_primed_count == 0:
         results.append(
-            {
-                "ruleId": rule_id,
-                "ruleIndex": rule_index_by_id[rule_id],
-                "level": level,
-                "message": {"text": msg},
-                "partialFingerprints": {
-                    "primaryLocationLineHash": fingerprint,
+            _make_sarif_result(
+                rule_id="EA005",
+                level="warning",
+                msg=(
+                    f"Warm-cache probe primed 0/{report.scenarios_executed} scenarios before mutation; "
+                    "warm-cache audit is invalid and cannot pass."
+                ),
+                logical_name="warm_cache_priming",
+                fqn=f"erasure_audit.{report.target}.controls.warm_cache_priming",
+                fingerprint_key=f"{report.target}|EA005|warm_cache_unprimed",
+                props={
+                    "warm_cache_enabled": True,
+                    "warm_cache_primed_count": 0,
+                    "scenarios_executed": report.scenarios_executed,
                 },
-                "locations": [
-                    {
-                        "physicalLocation": {
-                            "artifactLocation": {
-                                "uri": artifact_uri,
-                                "uriBaseId": "%SRCROOT%",
-                            },
-                            "region": {
-                                "startLine": 1,
-                            },
-                        },
-                        "logicalLocations": [
-                            {
-                                "name": f"{s.scenario_id}:{s.title}",
-                                "fullyQualifiedName": f"erasure_audit.{report.target}.{s.domain}.{s.mutation}.{s.scenario_id}",
-                                "kind": "module",
-                            }
-                        ],
-                    }
-                ],
-                "properties": {
-                    "scenario_id": s.scenario_id,
-                    "mutation": s.mutation,
-                    "domain": s.domain,
-                    "status": s.status,
-                    "excess_tier_a": list(s.excess_tier_a),
-                    "excess_tier_b": list(s.excess_tier_b),
-                    "warm_cache_leaked": bool(s.warm_cache_leaked),
-                    "warm_cache_markers": list(s.warm_cache_markers),
-                    "surviving_recall_del": s.surviving_recall_del,
+            )
+        )
+    elif report.verdict == VERDICT_INVALID_CANARY and not results:
+        results.append(
+            _make_sarif_result(
+                rule_id="EA005",
+                level="warning",
+                msg=(
+                    f"Run-level control gate invalid (sham_detect_rate={report.sham_detect_rate:.2f}, "
+                    f"surviving_recall_baseline={report.surviving_recall_baseline:.2f})."
+                ),
+                logical_name="global_control_gate",
+                fqn=f"erasure_audit.{report.target}.controls.global_control_gate",
+                fingerprint_key=f"{report.target}|EA005|global_control_gate",
+                props={
+                    "sham_detect_rate": report.sham_detect_rate,
+                    "surviving_recall_baseline": report.surviving_recall_baseline,
                 },
-            }
+            )
+        )
+    elif report.verdict == VERDICT_FAIL_RECALL and not results:
+        results.append(
+            _make_sarif_result(
+                rule_id="EA004",
+                level="error",
+                msg=(
+                    f"Run-level surviving utility recall collapsed to {report.surviving_recall_del * 100.0:.1f}% "
+                    f"(baseline {report.surviving_recall_baseline * 100.0:.1f}%)."
+                ),
+                logical_name="global_recall_gate",
+                fqn=f"erasure_audit.{report.target}.controls.global_recall_gate",
+                fingerprint_key=f"{report.target}|EA004|global_recall_gate",
+                props={
+                    "surviving_recall_del": report.surviving_recall_del,
+                    "surviving_recall_baseline": report.surviving_recall_baseline,
+                },
+            )
         )
 
     sarif_doc: Dict[str, Any] = {
@@ -490,10 +677,14 @@ def write_junit_xml(report: AuditReport, path: str) -> Path:
     return dest
 
 
-def write_sarif_report(report: AuditReport, path: str) -> Path:
+def write_sarif_report(
+    report: AuditReport,
+    path: str,
+    artifact_uri: Optional[str] = None,
+) -> Path:
     dest = Path(path).expanduser()
     dest.parent.mkdir(parents=True, exist_ok=True)
-    dest.write_text(render_sarif_json(report), encoding="utf-8")
+    dest.write_text(render_sarif_json(report, artifact_uri=artifact_uri), encoding="utf-8")
     return dest
 
 

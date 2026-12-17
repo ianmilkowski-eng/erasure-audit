@@ -161,7 +161,7 @@ class TestSdkAndLoader(unittest.TestCase):
         report = audit(loaded)
         self.assertTrue(report.passed)
         self.assertEqual(report.scenarios_executed, 10)
-        self.assertEqual(erasure_audit.__version__, "0.2.0")
+        self.assertEqual(erasure_audit.__version__, "0.2.1")
 
 
 if __name__ == "__main__":

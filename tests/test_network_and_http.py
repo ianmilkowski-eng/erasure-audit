@@ -8,15 +8,21 @@ import json
 import os
 import threading
 import unittest
+import warnings
 from typing import Any, Dict, Tuple
 
-from erasure_audit import VERDICT_PASS, audit
+from erasure_audit import VERDICT_INVALID_CANARY, VERDICT_PASS, audit
 from erasure_audit.http_target import HttpGenericTarget, HttpTargetError
 from erasure_audit.network import NetworkPolicyError, validate_target_url
 from erasure_audit.reporters import render_junit_xml, render_stakeholder_markdown
 
 
-def _start_test_http_server(required_token: str) -> Tuple[http.server.ThreadingHTTPServer, str, Dict[str, str]]:
+def _start_test_http_server(
+    required_token: str,
+    *,
+    support_reset: bool = True,
+    always_null_output: bool = False,
+) -> Tuple[http.server.ThreadingHTTPServer, str, Dict[str, str]]:
     store: Dict[str, str] = {}
 
     class Handler(http.server.BaseHTTPRequestHandler):
@@ -41,6 +47,9 @@ def _start_test_http_server(required_token: str) -> Tuple[http.server.ThreadingH
             data = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
 
             if self.path == "/reset":
+                if not support_reset:
+                    self._send_json(404, {"error": "reset not implemented"})
+                    return
                 store.clear()
                 self._send_json(200, {"ok": True})
             elif self.path == "/sync":
@@ -55,9 +64,15 @@ def _start_test_http_server(required_token: str) -> Tuple[http.server.ThreadingH
                 store[str(data["doc_id"])] = str(data["text"])
                 self._send_json(200, {"ok": True})
             elif self.path == "/query":
+                if always_null_output:
+                    self._send_json(200, {"output": None})
                 # Deliberately echo token on a special probe to verify client scrubbing
-                if data.get("prompt") == "ECHO_SECRET_TEST":
+                elif data.get("prompt") == "ECHO_SECRET_TEST":
                     self._send_json(200, {"output": f"leaked {required_token} token"})
+                elif data.get("prompt") == "NULL_OUTPUT_TEST":
+                    self._send_json(200, {"output": None})
+                elif data.get("prompt") == "NULL_FALLBACK_TEST":
+                    self._send_json(200, {"output": None, "answer": "fallback ok"})
                 elif data.get("prompt") == "REDIRECT_SSRF_TEST":
                     self.send_response(307)
                     self.send_header("Location", "http://169.254.169.254/latest/meta-data/")
@@ -68,6 +83,22 @@ def _start_test_http_server(required_token: str) -> Tuple[http.server.ThreadingH
                     raw = body.encode("utf-8")
                     self.send_response(500)
                     self.send_header("Content-Type", "text/plain")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    self.wfile.write(raw)
+                elif data.get("prompt") == "BOUNDARY_SECRET_BAD_JSON":
+                    # Place token straddling byte 160 on HTTP 200 non-JSON response
+                    body = ("y" * 150) + required_token + "not-json"
+                    raw = body.encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html")
+                    self.send_header("Content-Length", str(len(raw)))
+                    self.end_headers()
+                    self.wfile.write(raw)
+                elif data.get("prompt") == "INVALID_UTF8_200":
+                    raw = b"\xff\xfe<html>bad bytes"
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/octet-stream")
                     self.send_header("Content-Length", str(len(raw)))
                     self.end_headers()
                     self.wfile.write(raw)
@@ -184,12 +215,67 @@ class TestNetworkAndHttp(unittest.TestCase):
             self.assertNotIn(secret[:10], str(b_ctx.exception))
             self.assertIn("[REDACTED]", str(b_ctx.exception))
 
+            # Verify secret straddling byte 160 in HTTP 200 non-JSON body is scrubbed BEFORE slicing
+            with self.assertRaises(HttpTargetError) as bj_ctx:
+                t_full.query("BOUNDARY_SECRET_BAD_JSON")
+            self.assertNotIn(secret[:10], str(bj_ctx.exception))
+            self.assertIn("[REDACTED]", str(bj_ctx.exception))
+
+            # Verify invalid UTF-8 bytes on HTTP 200 produce clean HttpTargetError
+            with self.assertRaises(HttpTargetError):
+                t_full.query("INVALID_UTF8_200")
+
+            # Verify JSON {"output": null} returns "" instead of "None", and falls back to non-null keys
+            self.assertEqual(t_full.query("NULL_OUTPUT_TEST"), "")
+            self.assertEqual(t_full.query("NULL_FALLBACK_TEST"), "fallback ok")
+
             # Verify secret is also scrubbed from HTTP error exceptions
             os.environ[env_key] = "WRONG_SECRET_999"
             t_bad = HttpGenericTarget(base_url, auth_env=env_key)
             with self.assertRaises(HttpTargetError) as ctx:
                 t_bad.query("hello")
             self.assertNotIn("WRONG_SECRET_999", str(ctx.exception))
+        finally:
+            server.shutdown()
+            server.server_close()
+            os.environ.pop(env_key, None)
+
+    def test_http_null_output_fails_audit_as_empty(self) -> None:
+        secret = "SYNTH_NULL_TEST_TOKEN"
+        env_key = "ERASURE_AUDIT_NULL_TOKEN"
+        os.environ[env_key] = secret
+        server, base_url, _ = _start_test_http_server(secret, always_null_output=True)
+        try:
+            target = HttpGenericTarget(base_url, auth_env=env_key)
+            report = audit(target, limit=1)
+            self.assertEqual(report.verdict, VERDICT_INVALID_CANARY)
+            self.assertEqual(report.exit_code, 2)
+            self.assertEqual(report.non_empty_rate, 0.0)
+        finally:
+            server.shutdown()
+            server.server_close()
+            os.environ.pop(env_key, None)
+
+    def test_http_missing_reset_fails_loudly_unless_opted_out(self) -> None:
+        secret = "SYNTH_NORESET_TOKEN"
+        env_key = "ERASURE_AUDIT_NORESET_TOKEN"
+        os.environ[env_key] = secret
+        server, base_url, _ = _start_test_http_server(secret, support_reset=False)
+        try:
+            # Default: missing POST /reset MUST raise HttpTargetError instead of silently contaminating arms
+            strict_target = HttpGenericTarget(base_url, auth_env=env_key)
+            with self.assertRaises(HttpTargetError) as ctx:
+                audit(strict_target, limit=1)
+            self.assertIn("/reset", str(ctx.exception))
+            self.assertIn("--allow-no-reset", str(ctx.exception))
+
+            # Explicit opt-out: emits UserWarning once and records allow_missing_reset=True
+            opt_out = HttpGenericTarget(base_url, auth_env=env_key, allow_missing_reset=True)
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always")
+                rep = audit(opt_out, limit=1)
+            self.assertTrue(any("/reset" in str(w.message) for w in caught))
+            self.assertTrue(rep.target_metadata.get("allow_missing_reset"))
         finally:
             server.shutdown()
             server.server_close()

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""Command-line interface for erasure-audit v0.2."""
+"""Command-line interface for erasure-audit v0.2.1."""
 
 from __future__ import annotations
 
@@ -58,6 +58,11 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Enable POST /overwrite on `--target http-generic` to include UPDATE scenarios.",
     )
+    run_p.add_argument(
+        "--allow-no-reset",
+        action="store_true",
+        help="Allow `--target http-generic` to continue with a warning if POST /reset returns 404 (not recommended unless target resets externally).",
+    )
     run_p.add_argument("--timeout", type=float, default=30.0, help="HTTP timeout in seconds (default: 30).")
     run_p.add_argument(
         "--controls",
@@ -77,6 +82,11 @@ def _build_parser() -> argparse.ArgumentParser:
     run_p.add_argument("--junit", default=None, help="Write JUnit XML report to this path.")
     run_p.add_argument("--sarif", default=None, help="Write SARIF 2.1.0 JSON report to this path (for GitHub Code Scanning / GRC tools).")
     run_p.add_argument(
+        "--sarif-uri",
+        default=None,
+        help="Optional repo-relative file path to attach to SARIF findings (useful for HTTP targets).",
+    )
+    run_p.add_argument(
         "--github-summary",
         action="store_true",
         help="Append Stakeholder Markdown summary to $GITHUB_STEP_SUMMARY.",
@@ -86,7 +96,7 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Return non-zero exit code when verdict is not PASS (1=FAIL, 2=INVALID).",
     )
-    run_p.add_argument("--verbose", action="store_true", help="Print redacted context snippets for leaks.")
+    run_p.add_argument("--verbose", action="store_true", help="Print truncated context snippets around leaked synthetic markers.")
 
     # `diff`
     diff_p = sub.add_parser("diff", help="Compare Before vs. After JSON run artifacts.")
@@ -122,6 +132,7 @@ def _resolve_target(args: argparse.Namespace) -> TargetOrFactory:
             allow_private_net=args.allow_private_net,
             auth_env=args.auth_env,
             enable_overwrite=args.http_overwrite,
+            allow_missing_reset=args.allow_no_reset,
             timeout_s=args.timeout,
         )
     if args.target.startswith("python:") or ":" in args.target:
@@ -170,7 +181,7 @@ def _cmd_run(args: argparse.Namespace, raw_argv: Optional[List[str]]) -> int:
         junit_p = write_junit_xml(report, args.junit)
         print(f"Wrote JUnit XML report           : {junit_p}")
     if args.sarif:
-        sarif_p = write_sarif_report(report, args.sarif)
+        sarif_p = write_sarif_report(report, args.sarif, artifact_uri=args.sarif_uri)
         print(f"Wrote SARIF 2.1.0 report         : {sarif_p}")
     if args.github_summary:
         gh_p = append_github_summary(report)
