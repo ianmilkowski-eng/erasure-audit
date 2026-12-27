@@ -8,7 +8,8 @@ and local Qdrant:
 The following counts describe the saved 0.2.0 runs. Local model results can vary.
 
 - **BEFORE (`Mem0DefaultAdditiveTarget`):**
-  - `DELETE` deletes every `memory_id` recorded for `doc_id` via `Memory.delete(mid)` -> active `Memory.search()` passes `0/7`.
+  - `DELETE` deletes every `memory_id` recorded for `doc_id` via `Memory.delete(mid)` -> a search right after the delete finds
+    `0/7`. This does not cover a later `add()` (#7452).
   - `UPDATE` calls default `Memory.add(v2_text, user_id=..., infer=True)` (relying on Mem0's v3
     additive extraction pipeline to supersede retired facts in `v2`). Because `mem0ai==2.2.1`'s
     v3 pipeline is additive-only (`ADDITIVE_EXTRACTION_PROMPT`), retired secrets from `v1` remain
@@ -16,7 +17,7 @@ The following counts describe the saved 0.2.0 runs. Local model results can vary
 - **AFTER (`Mem0DeleteBeforeAddTarget`):**
   - Deletes every prior `doc_id`-linked `memory_id` via `Memory.delete(mid)` before calling
     `Memory.add(v2_text, user_id=..., infer=True)` -> `0/7` DELETE leaks, `0/3` UPDATE leaks
-    in active `Memory.search()`.
+    in a search right after the change.
 
 See examples/README.md for setup, commands and expected results.
 """

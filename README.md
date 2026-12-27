@@ -11,6 +11,8 @@
 
 In one [LlamaIndex test](./runs/llamaindex_vector_storage_diff.md), vector search returned none of the seven deleted records. The saved document file still contained identifying text from all seven. When we rebuilt a [keyword index](./runs/llamaindex_diff.md) from the saved documents, **all seven came back in search**.
 
+**Known gap, December 26, 2026.** By default, no version so far checks whether deleted text comes back after a later write, so a `PASS` can be wrong. In 0.3.0 and later, `--resurrection` turns that check on. It still undercounts on Mem0 2.2.1, which resends only the first 300 characters of an old message, and with `--controls sampled` it can miss it completely. A fix is written and waiting on a review. More on the Mem0 behavior is in [Mem0 #7452](https://github.com/mem0ai/mem0/issues/7452).
+
 [Read the study](./RESEARCH.md) · [Run the examples](./examples/README.md) · [Check the saved results](./BASELINES.md)
 
 ## Try it in a minute
@@ -155,7 +157,7 @@ The [11 comparisons](./RESEARCH.md#all-11-comparisons) cover 22 [saved results](
 | Test | Before | After |
 | --- | --- | --- |
 | LlamaIndex [search after reload](./runs/llamaindex_diff.md) and [document file](./runs/llamaindex_vector_storage_diff.md) | 7 of 7 returned in keyword search. A separate file scan found identifying text in all 7 cases. | 0 in both tests |
-| [Mem0 active search](./runs/mem0_diff.md) | 3 of 3 edited facts still found, 20 of 20 useful facts retained | 0 stale facts, 19 of 20 useful facts retained |
+| [Mem0 search right after the change](./runs/mem0_diff.md) | 3 of 3 edited facts still found, 20 of 20 useful facts retained | 0 stale facts in that search, 19 of 20 useful facts retained. **Not a pass for Mem0.** Nothing was added after the seven deletions, and in Mem0 2.2.1 the next `add()` can bring deleted text back ([#7452](https://github.com/mem0ai/mem0/issues/7452)). |
 | LangGraph [SQLite log](./runs/langgraph_saver_diff.md) and [ID reuse](./runs/langgraph_keyreuse_diff.md) | 7 of 7 left text on disk. Reused IDs gave 6 wrong matches in 6 observable cases. | 0 text matches and 0 wrong matches detected |
 | Shortened documents in [Chroma](./runs/chromadb_diff.md), [LanceDB](./runs/lancedb_diff.md), [Qdrant](./runs/qdrant_diff.md) and [LangGraph](./runs/langgraph_sqlite_diff.md) | Each application left old pieces after 3 of 3 edits. Ordinary deletion passed. | 0 of 3 stale edits in each |
 | [Question cache](./runs/langchain_cache_diff.md) before retrieval | 8 of 8 saved answers replayed old text | 0 of 8 |

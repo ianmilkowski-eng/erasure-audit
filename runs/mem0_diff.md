@@ -14,5 +14,6 @@
 - **Fixed Scenarios (`3`):** `U01`, `U02`, `U03`
 - **Regressed Scenarios (`0`):** None
 - **Still Leaking (`0`):** None
+- **Not checked in either run:** text that comes back after a later write. A `PASS` here does not cover it.
 
 > *Scope Notice: Point-in-time synthetic black-box diagnostic diff — not a legal or regulatory compliance certification.*
