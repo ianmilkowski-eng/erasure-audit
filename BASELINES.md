@@ -28,11 +28,12 @@ The [example](./examples/mem0_audit.py) used `mem0ai==2.2.1` with `infer=True`, 
 
 | What search returned | Adding the revision | Removing the old memory IDs first |
 | --- | ---: | ---: |
-| Old text after deletion | 0/7 | 0/7 |
+| Old text in a search right after deletion | 0/7 | 0/7 |
+| Old text after deletion and a later `add()` | not tested | not tested |
 | Retired facts after an edit | 3/3 | 0/3 |
 | Useful fact groups still available | 20/20 | 19/20 |
 
-The four questions found retired facts in 1, 3, 3 and 2 cases respectively in the first run. The missed useful fact in the second run came from [edit U02](./runs/mem0_after.json). Local model results can vary. [Mem0 #8280](https://github.com/mem0ai/mem0/issues/8280) covers active search after an update. [Mem0 #7452](https://github.com/mem0ai/mem0/issues/7452#issuecomment-7565529687) concerns message history, a separate behavior these runs did not test.
+The four questions found retired facts in 1, 3, 3 and 2 cases respectively in the first run. The missed useful fact in the second run came from [edit U02](./runs/mem0_after.json). Local model results can vary. [Mem0 #8280](https://github.com/mem0ai/mem0/issues/8280) covers active search after an update. **These runs are not a pass for Mem0.** In the seven deletion cases they searched right away and never added anything new. In Mem0 2.2.1 the next `add()` sends recent messages back to the model, so deleted text can return. See [Mem0 #7452](https://github.com/mem0ai/mem0/issues/7452#issuecomment-7565529687).
 
 ### LangGraph
 

@@ -86,11 +86,11 @@
 
   <g transform="translate(0 518)">
     <text x="30" y="26" class="label">Mem0</text>
-    <text x="30" y="51">0/7 hits after deleting a memory</text>
+    <text x="30" y="51">0/7 hits right after a delete</text>
     <path class="guide" d="M347 33 H404 M398 27 L404 33 L398 39"/>
     <rect x="418" width="632" height="66" rx="7" class="surface"/>
     <text x="437" y="26">Old facts still searchable after a revision</text>
-    <text x="437" y="51" class="muted">Mem0 kept 19 of 20 useful fact groups.</text>
+    <text x="437" y="51" class="muted">Later adds were not tested. See Mem0 #7452.</text>
     <text x="888" y="39" class="before">3/3</text>
     <text x="996" y="39" class="after">0/3</text>
   </g>

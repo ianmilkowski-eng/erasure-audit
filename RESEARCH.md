@@ -82,7 +82,7 @@ Each linked row is a pair of saved runs. The counts show how many tested cases e
 | [Qdrant client 1.20.0, shorter edit](./runs/qdrant_diff.md) | 3/3 | 0/3 | Deleted the previous pieces by document ID first. |
 | [LangGraph SQLite, shorter edit](./runs/langgraph_sqlite_diff.md) | 3/3 | 0/3 | Enabled linked-row deletion and removed prior piece IDs first. |
 | [Local server, saved answers](./runs/http_staging_diff.md) | 10/10 | 0/10 | Removed outdated pieces and cleared answers for the affected test space. |
-| [Mem0 2.2.1, retired facts](./runs/mem0_diff.md) | 3/3 | 0/3 | Removed the earlier memory IDs before adding the revision. |
+| [Mem0 2.2.1, retired facts](./runs/mem0_diff.md) | 3/3 | 0/3 | Removed the earlier memory IDs before adding the revision. Searched right after the change. Later adds were not tested. |
 | [App-level question cache](./runs/langchain_cache_diff.md) | 8/8 | 0/8 | Cleared saved answers after each change. Eight questions had a usable cached answer. |
 
 **Versions matter.** The first nine pairs used erasure-audit 0.3.0 with full controls. The ID reuse and chat-file examples ran the seven deletion cases only. The other seven pairs ran all ten cases. Useful recall was 100% across these nine pairs.
